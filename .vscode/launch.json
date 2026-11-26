@@ -9,7 +9,9 @@
             "type": "lldb",
             "request": "launch",
             "program": "${workspaceRoot}/build/bin/server",
-            "args": [],
+            "args": [
+                "/home/ismailshadow/Programming/C++/Sherver/"
+            ],
             "cwd": "${workspaceRoot}"
         }
     ]

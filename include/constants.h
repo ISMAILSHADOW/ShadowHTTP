@@ -20,20 +20,91 @@ inline constexpr std::string_view HEADERS_SECTION_MARK = "\r\n\r\n";
 inline constexpr std::string_view WHITESPACE = " \t\r\n\v\f";
 inline constexpr size_t NO_POSITION = std::string_view::npos;
 
-enum class HttpMethod : std::uint8_t { GET, HEAD, CONNECT, POST, PUT, DELETE, OPTIONS, NONE };
+inline constexpr int MAXIMUM_INT_DIGITS = 20;
+
+enum class HttpMethod : std::uint8_t { GET, HEAD, CONNECT, POST, PUT, PATCH, DELETE, OPTIONS, NONE };
 struct MethodObject {
     std::string_view name;
     HttpMethod method;
 };
 
-inline constexpr std::array<MethodObject, 7> HTTP_METHODS = {{
+inline constexpr std::array<MethodObject, 8> HTTP_METHODS = {{
     {"GET", HttpMethod::GET},
     {"HEAD", HttpMethod::HEAD},
     {"CONNECT", HttpMethod::CONNECT},
     {"POST", HttpMethod::POST},
     {"PUT", HttpMethod::PUT},
+    {"PATCH", HttpMethod::PATCH},
     {"DELETE", HttpMethod::DELETE},
     {"OPTIONS", HttpMethod::OPTIONS},
 }};
 
 enum class HttpVersion : std::uint8_t { HTTP_1_0, HTTP_1_1, NONE };
+
+enum class HttpStatusCode : std::uint16_t {
+    OK = 200,
+    NO_CONTENT = 204,
+
+    MOVED_PERMANENTLY = 301,
+    FOUND = 302,
+
+    BAD_REQUEST = 400,
+    UNAUTHORIZED = 401,
+    FORBIDDEN = 403,
+    NOT_FOUND = 404,
+    METHOD_NOT_ALLOWED = 405,
+    PROXY_AUTHENTICATION_REQUIRED = 407,
+    LENGTH_REQUIRED = 411,
+    CONTENT_TOO_LARGE = 413,
+    URI_TOO_LONG = 414,
+    UNSUPPORTED_MEDIA_TYPE = 415,
+    UPGRADE_REQUIRED = 426,
+    PRECONDITION_REQUIRED = 428,
+    TOO_MANY_REQUESTS = 429,
+    REQUEST_HEADER_FIELDS_TOO_LARGE = 431,
+
+    INTERNAL_SERVER_ERROR = 500,
+    NOT_IMPLEMENTED = 501,
+    BAD_GATEWAY = 502,
+    SERVICE_UNAVAILABLE = 503,
+    GATEWAY_TIMEOUT = 504,
+    HTTP_VERSION_NOT_SUPPORTED = 505,
+};
+
+constexpr std::string_view to_reason_phrase(HttpStatusCode code) noexcept {
+    switch (code) {
+        case HttpStatusCode::OK: return "OK";
+        case HttpStatusCode::NO_CONTENT: return "No Content";
+
+        case HttpStatusCode::MOVED_PERMANENTLY: return "Moved Permanently";
+        case HttpStatusCode::FOUND: return "Found";
+
+        case HttpStatusCode::BAD_REQUEST: return "Bad Request";
+        case HttpStatusCode::UNAUTHORIZED: return "Unauthorized";
+        case HttpStatusCode::FORBIDDEN: return "Forbidden";
+        case HttpStatusCode::NOT_FOUND: return "Not Found";
+        case HttpStatusCode::METHOD_NOT_ALLOWED: return "Method Not Allowed";
+        case HttpStatusCode::PROXY_AUTHENTICATION_REQUIRED: return "Proxy Authentication Required";
+        case HttpStatusCode::LENGTH_REQUIRED: return "Length Required";
+        case HttpStatusCode::CONTENT_TOO_LARGE: return "Content Too Large";
+        case HttpStatusCode::URI_TOO_LONG: return "URI Too Long";
+        case HttpStatusCode::UNSUPPORTED_MEDIA_TYPE: return "Unsupported Media Type";
+        case HttpStatusCode::UPGRADE_REQUIRED: return "Upgrade Required";
+        case HttpStatusCode::PRECONDITION_REQUIRED: return "Precondition Required";
+        case HttpStatusCode::TOO_MANY_REQUESTS: return "Too Many Requests";
+        case HttpStatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE: return "Request Header Fields Too Large";
+
+        case HttpStatusCode::INTERNAL_SERVER_ERROR: return "Internal Server Error";
+        case HttpStatusCode::NOT_IMPLEMENTED: return "Not Implemented";
+        case HttpStatusCode::BAD_GATEWAY: return "Bad Gateway";
+        case HttpStatusCode::SERVICE_UNAVAILABLE: return "Service Unavailable";
+        case HttpStatusCode::GATEWAY_TIMEOUT: return "Gateway Timeout";
+        case HttpStatusCode::HTTP_VERSION_NOT_SUPPORTED: return "HTTP Version Not Supported";
+    }
+    return "Unknown";
+}
+
+struct GlobalState {
+    std::string_view web_root = "";
+    int web_root_fd;
+} inline GS;

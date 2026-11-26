@@ -8,6 +8,8 @@ enum class HttpParserErrorCode : std::uint8_t {
     INVALID_METHOD,
     UNSUPPORTED_VERSION,
     BAD_REQUEST,
+    URI_TOO_LONG,
+    LENGTH_REQUIRED,
     CONTENT_TOO_LARGE,
     NOT_IMPLEMENTED,
     OK,
@@ -29,10 +31,12 @@ enum class ConnectionStatus : std::uint8_t {
 
 class HttpState {
   public:
+    char decoded_path[MAX_REQUEST_TARGET_SIZE];
     boost::urls::url_view uri{};
     boost::urls::authority_view auth_view{};
     std::string_view host{};
-    int content_length = -1;
+    int m_resp_content_length = 0;
+    int m_req_content_length = -1;
     ConnectionStatus conn_status = ConnectionStatus::NONE;
     HttpMethod method = HttpMethod::NONE;
     RequestTargetForm rt_form = RequestTargetForm::NONE;

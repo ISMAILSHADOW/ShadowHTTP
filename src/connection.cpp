@@ -1,49 +1,63 @@
 #include "connection.h"
-#include "constants.h"
 #include "log.h"
 #include "parser.h"
+#include "writer.h"
 #include <cassert>
-#include <cstdio>
-#include <cstring>
-#include <iostream>
+#include <fcntl.h>
+#include <linux/openat2.h>
 #include <string>
 #include <string_view>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 HttpConnection::HttpConnection() : m_socket_fd{-1} {}
 
-HttpConnErrorCode HttpConnection::receive() {
+HttpConnErrorCode HttpConnection::parse_request() {
     std::string_view view;
     if (auto ret = reader.read_until_headers_done(view); ret != HttpReaderErrorCode::OK) {
-        std::cerr << "TcpConnection::receive() Error " << (int)ret << std::endl;
+        LOG_DEBUG("TcpConnection::receive() Error: %d", (int)ret);
         return HttpConnErrorCode::CONNECTION_CLOSED;
     }
 
     HttpParser parser(view);
     if (auto ret = parser.parse_request_line(state); ret != HttpParserErrorCode::OK) {
-        std::cerr << "Failed to parse request line: " << (int)ret << std::endl;
+        LOG_DEBUG("Failed to parse request line: %d", (int)ret);
         return HttpConnErrorCode::CONNECTION_CLOSED;
     }
 
     if (auto ret = parser.parse_headers(state); ret != HttpParserErrorCode::OK) {
-        std::cerr << "Failed to parse request headers: " << (int)ret << std::endl;
+        LOG_DEBUG("Failed to parse request headers: %d", (int)ret);
         return HttpConnErrorCode::CONNECTION_CLOSED;
     }
 
-    std::cout << "Path: " << state.uri.path() << std::endl;
+    return HttpConnErrorCode::OK;
+}
 
-    if (writer.open_file(state.uri.path())) {
+HttpConnErrorCode HttpConnection::send_response() {
+    if (writer.open_file(state) != HttpWriterErrorCode::OK) {
+        return HttpConnErrorCode::ERROR_BUT_KEEP_ALIVE;
     }
 
-    std::cout << "Received " << view.size() << " Bytes" << std::endl;
-    std::cout << view << std::endl;
+    if (writer.get_file_size(state) != HttpWriterErrorCode::OK) {
+        return HttpConnErrorCode::CONNECTION_CLOSED;
+    }
 
-    std::string body = "Hello, world.";
-    std::string buf =
-        "HTTP/1.1 200 OK\r\nServer: Apache/2.4.41 (Ubuntu)\r\nContent-Length: " + std::to_string(body.size()) +
-        "\r\nConnection: keep-alive\r\n\r\n" + body;
-    send(m_socket_fd, buf.data(), buf.size(), 0);
+    if (writer.write_response_headers(state) != HttpWriterErrorCode::OK) {
+        return HttpConnErrorCode::CONNECTION_CLOSED;
+    }
+
+    if (writer.send_file() != HttpWriterErrorCode::OK) {
+        return HttpConnErrorCode::CONNECTION_CLOSED;
+    }
+
+    return HttpConnErrorCode::OK;
+}
+
+HttpConnErrorCode HttpConnection::receive() {
+    if (auto ret = parse_request(); ret != HttpConnErrorCode::OK) return ret;
+    if (auto ret = send_response(); ret != HttpConnErrorCode::OK) return ret;
+    writer.reset(m_socket_fd);
     return HttpConnErrorCode::OK;
 }
 
@@ -51,7 +65,7 @@ bool HttpConnection::operator==(const HttpConnection &other) const { return m_so
 bool HttpConnection::operator==(const int other) const { return m_socket_fd == other; }
 
 void HttpConnection::reset(int socket) {
-    if (m_socket_fd != -1) close(socket);
+    if (m_socket_fd != -1) close(m_socket_fd);
     m_socket_fd = socket;
     reader.reset(socket);
     writer.reset(socket);
@@ -60,82 +74,4 @@ void HttpConnection::reset(int socket) {
 
 HttpConnection::~HttpConnection() {
     if (m_socket_fd != -1) close(m_socket_fd);
-}
-
-HttpReader::HttpReader() : m_cursor(buf), m_valid_bytes(0) {}
-
-void HttpReader::align_buffer() {
-    // Just being paranoid to catch bugs early.
-    assert(m_cursor >= buf && m_cursor <= buf + READ_CHUNK_SIZE);
-    assert(m_cursor + m_valid_bytes <= buf + READ_CHUNK_SIZE);
-
-    if (m_cursor != buf) {
-        memmove(buf, m_cursor, m_valid_bytes);
-        m_cursor = buf;
-    }
-}
-
-HttpReaderErrorCode HttpReader::read_until_headers_done(std::string_view &view) {
-    align_buffer();
-
-    do {
-        ssize_t bytes = recv(m_socket_fd, buf + m_valid_bytes, READ_CHUNK_SIZE - (size_t)m_valid_bytes, 0);
-        if (bytes <= 0) {
-            m_valid_bytes = 0;
-            m_cursor = buf;
-            if (bytes == -1) return HttpReaderErrorCode::RECV_FAILED;
-            return HttpReaderErrorCode::CONNECTION_CLOSED;
-        }
-
-        m_valid_bytes += (size_t)bytes;
-        view = std::string_view(buf, m_valid_bytes);
-        size_t pos = view.find(HEADERS_SECTION_MARK);
-
-        if (pos != NO_POSITION) { // If found
-            pos += 4;             // To get end of headers section.
-            m_valid_bytes -= pos;
-            m_cursor = buf + pos;                     // To remember to shift on subsequent calls
-            view = std::string_view(buf, pos);        // This is to include only the header section
-            assert(m_valid_bytes <= READ_CHUNK_SIZE); // Checking for underflows
-            break;
-        }
-
-        if (m_valid_bytes == READ_CHUNK_SIZE) {
-            LOG_DEBUG("max header size exceeded with not \\r\\n\\r\\r");
-            m_valid_bytes = 0;
-            m_cursor = buf;
-            return HttpReaderErrorCode::HEADER_SIZE_TOO_LARGE;
-        }
-    } while (true); // TODO change the while loop to use epoll or similar mechanisms when you
-                    // learn that later
-
-    return HttpReaderErrorCode::OK;
-}
-
-void HttpReader::reset(int socket) {
-    m_socket_fd = socket;
-    m_cursor = buf;
-    m_valid_bytes = 0;
-}
-
-HttpReader::~HttpReader() {}
-
-HttpWriter::HttpWriter() : m_file_fd(-1), m_socket_fd(-1) {}
-
-int HttpWriter::open_file(std::string_view file_path) {
-    (void)file_path;
-    (void)m_file_fd;
-    (void)m_socket_fd;
-    (void)buf;
-    return 0;
-}
-
-void HttpWriter::reset(int socket) {
-    m_socket_fd = socket;
-    if (m_file_fd != -1) close(m_file_fd);
-    m_file_fd = -1;
-}
-
-HttpWriter::~HttpWriter() {
-    if (m_file_fd != -1) close(m_file_fd);
 }

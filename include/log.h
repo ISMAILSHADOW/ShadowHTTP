@@ -1,7 +1,5 @@
 #pragma once
 
-#include <cstdio>
-
 #ifndef NDEBUG
 #define LOG_DEBUG(fmt, ...)                                                                                            \
     do {                                                                                                               \

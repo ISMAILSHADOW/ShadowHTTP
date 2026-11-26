@@ -1,14 +1,19 @@
 #include "parser.h"
 #include "constants.h"
 #include "log.h"
+#include "state.h"
 #include <boost/url.hpp>
+#include <boost/url/decode_view.hpp>
 #include <boost/url/grammar/alnum_chars.hpp>
 #include <boost/url/grammar/ci_string.hpp>
 #include <boost/url/grammar/detail/charset.hpp>
 #include <boost/url/grammar/lut_chars.hpp>
+#include <boost/url/grammar/string_token.hpp>
+#include <boost/url/pct_string_view.hpp>
 #include <cassert>
 #include <climits>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <string_view>
 
@@ -21,6 +26,18 @@ constexpr grammar::lut_chars header_value_charset([](char ch) noexcept {
 });
 
 HttpParser::HttpParser(std::string_view view) : m_view(view) {}
+
+static bool decode_path(HttpState &state) {
+    boost::urls::pct_string_view enc_path = state.uri.encoded_path();
+
+    size_t idx = 0;
+    for (char c : *enc_path) {
+        if (c == '\0') return false;
+        state.decoded_path[idx++] = c;
+    }
+    state.decoded_path[idx] = '\0';
+    return true;
+}
 
 static bool handle_authority_form(HttpState &state, const std::string_view request_target) {
     state.rt_form = RequestTargetForm::AUTHORITY_FORM;
@@ -42,7 +59,7 @@ static bool handle_origin_form(HttpState &state, const std::string_view request_
         return false;
     }
     state.uri = *r;
-    return true;
+    return decode_path(state);
 }
 
 static bool handle_asterisk_form(HttpState &state) {
@@ -93,7 +110,7 @@ HttpParserErrorCode HttpParser::parse_request_line(HttpState &state) {
     if (pos == NO_POSITION || pos == 0) return HttpParserErrorCode::BAD_REQUEST;
 
     std::string_view request_target = m_view.substr(0, pos);
-    if (request_target.size() > MAX_REQUEST_TARGET_SIZE) return HttpParserErrorCode::BAD_REQUEST;
+    if (request_target.size() >= MAX_REQUEST_TARGET_SIZE) return HttpParserErrorCode::URI_TOO_LONG;
 
     if (state.method == HttpMethod::CONNECT) {
         if (!handle_authority_form(state, request_target)) return HttpParserErrorCode::BAD_REQUEST;
@@ -160,9 +177,10 @@ HttpParserErrorCode HttpParser::parse_headers(HttpState &state) {
 
             if (!r || *r > INT_MAX) return HttpParserErrorCode::BAD_REQUEST;
             if (*r > MAX_REQUEST_BODY_SIZE) return HttpParserErrorCode::CONTENT_TOO_LARGE;
-            if (state.content_length != -1 && (int)*r != state.content_length) return HttpParserErrorCode::BAD_REQUEST;
+            if (state.m_req_content_length != -1 && (int)*r != state.m_req_content_length)
+                return HttpParserErrorCode::BAD_REQUEST;
 
-            state.content_length = (int)*r;
+            state.m_req_content_length = (int)*r;
         } else if (grammar::ci_is_equal("host", key)) {
             if (!state.host.empty()) return HttpParserErrorCode::BAD_REQUEST;
             state.host = value;
@@ -189,6 +207,10 @@ HttpParserErrorCode HttpParser::parse_headers(HttpState &state) {
     if (state.conn_status == ConnectionStatus::NONE) {
         state.conn_status =
             (state.version == HttpVersion::HTTP_1_1) ? ConnectionStatus::KEEP_ALIVE : ConnectionStatus::CLOSE;
+    }
+    if (state.m_req_content_length == -1 &&
+        (state.method == HttpMethod::POST || state.method == HttpMethod::PUT || state.method == HttpMethod::PATCH)) {
+        return HttpParserErrorCode::LENGTH_REQUIRED;
     }
 
     return HttpParserErrorCode::OK;
