@@ -28,58 +28,58 @@ constexpr grammar::lut_chars header_value_charset([](char ch) noexcept {
 HttpParser::HttpParser(std::string_view view) : m_view(view) {}
 
 static bool decode_path(HttpState &state) {
-    boost::urls::pct_string_view enc_path = state.uri.encoded_path();
+    boost::urls::pct_string_view enc_path = state.req.uri.encoded_path();
 
     size_t idx = 0;
     for (char c : *enc_path) {
         if (c == '\0') return false;
-        state.decoded_path[idx++] = c;
+        state.req.decoded_path[idx++] = c;
     }
-    state.decoded_path[idx] = '\0';
+    state.req.decoded_path[idx] = '\0';
     return true;
 }
 
 static bool handle_authority_form(HttpState &state, const std::string_view request_target) {
-    state.rt_form = RequestTargetForm::AUTHORITY_FORM;
+    state.req.rt_form = RequestTargetForm::AUTHORITY_FORM;
     auto r = parse_authority(request_target);
     if (!r) {
         LOG_DEBUG("Failed to parse authority form of request line.");
         return false;
     }
-    state.auth_view = *r;
-    if (state.auth_view.has_userinfo() || state.auth_view.port().empty()) return false;
+    state.req.auth_view = *r;
+    if (state.req.auth_view.has_userinfo() || state.req.auth_view.port().empty()) return false;
     return true;
 }
 
 static bool handle_origin_form(HttpState &state, const std::string_view request_target) {
-    state.rt_form = RequestTargetForm::ORIGIN_FORM;
+    state.req.rt_form = RequestTargetForm::ORIGIN_FORM;
     auto r = parse_origin_form(request_target);
     if (!r) {
         LOG_DEBUG("Failed to parse origin form of request line.");
         return false;
     }
-    state.uri = *r;
+    state.req.uri = *r;
     return decode_path(state);
 }
 
 static bool handle_asterisk_form(HttpState &state) {
-    state.rt_form = RequestTargetForm::ASTERISK_FORM;
+    state.req.rt_form = RequestTargetForm::ASTERISK_FORM;
 
-    if (state.method != HttpMethod::OPTIONS) return false;
+    if (state.req.method != HttpMethod::OPTIONS) return false;
     return true;
 }
 
 static bool handle_absolute_form(HttpState &state, const std::string_view request_target) {
-    state.rt_form = RequestTargetForm::ABSOLUTE_FORM;
+    state.req.rt_form = RequestTargetForm::ABSOLUTE_FORM;
 
     auto r = parse_absolute_uri(request_target);
     if (!r) {
         LOG_DEBUG("Failed to parse absolute form of request line.");
         return false;
     }
-    state.uri = *r;
-    if (state.uri.scheme_id() != scheme::http && state.uri.scheme_id() != scheme::https) return false;
-    if (!state.uri.has_authority() || state.uri.encoded_host().empty()) return false;
+    state.req.uri = *r;
+    if (state.req.uri.scheme_id() != scheme::http && state.req.uri.scheme_id() != scheme::https) return false;
+    if (!state.req.uri.has_authority() || state.req.uri.encoded_host().empty()) return false;
     return true;
 }
 
@@ -96,13 +96,14 @@ bool HttpParser::consume_one_space() { return consume_char(' '); }
 HttpParserErrorCode HttpParser::parse_request_line(HttpState &state) {
     for (const MethodObject &m : HTTP_METHODS) {
         if (m_view.starts_with(m.name)) {
-            state.method = m.method;
+            state.req.method = m.method;
             m_view.remove_prefix(m.name.size());
             break;
         }
     }
 
-    if (state.method == HttpMethod::NONE) return HttpParserErrorCode::INVALID_METHOD;
+    if (state.req.method == HttpMethod::NONE) return HttpParserErrorCode::NOT_IMPLEMENTED;
+    if (!allowed_method(state.req.method)) return HttpParserErrorCode::METHOD_NOT_ALLOWED;
 
     if (!consume_one_space()) return HttpParserErrorCode::BAD_REQUEST;
 
@@ -112,23 +113,26 @@ HttpParserErrorCode HttpParser::parse_request_line(HttpState &state) {
     std::string_view request_target = m_view.substr(0, pos);
     if (request_target.size() >= MAX_REQUEST_TARGET_SIZE) return HttpParserErrorCode::URI_TOO_LONG;
 
-    if (state.method == HttpMethod::CONNECT) {
+    if (state.req.method == HttpMethod::CONNECT) {
         if (!handle_authority_form(state, request_target)) return HttpParserErrorCode::BAD_REQUEST;
-    } else if (m_view.front() == '/') {
+        return HttpParserErrorCode::NOT_IMPLEMENTED;
+    } else if (m_view.front() == '/') { // Only origin form is currently implemented.
         if (!handle_origin_form(state, request_target)) return HttpParserErrorCode::BAD_REQUEST;
     } else if (request_target == "*") {
         if (!handle_asterisk_form(state)) return HttpParserErrorCode::BAD_REQUEST;
+        return HttpParserErrorCode::NOT_IMPLEMENTED;
     } else {
         if (!handle_absolute_form(state, request_target)) return HttpParserErrorCode::BAD_REQUEST;
+        return HttpParserErrorCode::NOT_IMPLEMENTED;
     }
     m_view.remove_prefix(pos);
 
     if (!consume_one_space()) return HttpParserErrorCode::BAD_REQUEST;
 
     if (m_view.starts_with("HTTP/1.1\r\n"))
-        state.version = HttpVersion::HTTP_1_1;
+        state.req.version = HttpVersion::HTTP_1_1;
     else if (m_view.starts_with("HTTP/1.0\r\n"))
-        state.version = HttpVersion::HTTP_1_0;
+        state.req.version = HttpVersion::HTTP_1_0;
     else
         return HttpParserErrorCode::BAD_REQUEST;
 
@@ -164,11 +168,11 @@ HttpParserErrorCode HttpParser::parse_headers(HttpState &state) {
         }
 
         if (header_key_charset.find_if_not(key.data(), key.data() + key.size()) != key.end()) {
-            LOG_DEBUG("Invalid character used in header key: %s", key.data());
+            LOG_DEBUG("Invalid character used in header key: %.*s", (int)key.size(), key.data());
             return HttpParserErrorCode::BAD_REQUEST;
         }
         if (header_value_charset.find_if_not(value.data(), value.data() + value.size()) != value.end()) {
-            LOG_DEBUG("Invalid character used in header value: %s", key.data());
+            LOG_DEBUG("Invalid character used in header value: %.*s", (int)key.size(), key.data());
             return HttpParserErrorCode::BAD_REQUEST;
         }
 
@@ -177,13 +181,13 @@ HttpParserErrorCode HttpParser::parse_headers(HttpState &state) {
 
             if (!r || *r > INT_MAX) return HttpParserErrorCode::BAD_REQUEST;
             if (*r > MAX_REQUEST_BODY_SIZE) return HttpParserErrorCode::CONTENT_TOO_LARGE;
-            if (state.m_req_content_length != -1 && (int)*r != state.m_req_content_length)
+            if (state.req.content_length != -1 && (int)*r != state.req.content_length)
                 return HttpParserErrorCode::BAD_REQUEST;
 
-            state.m_req_content_length = (int)*r;
+            state.req.content_length = (int)*r;
         } else if (grammar::ci_is_equal("host", key)) {
-            if (!state.host.empty()) return HttpParserErrorCode::BAD_REQUEST;
-            state.host = value;
+            if (!state.req.host.empty()) return HttpParserErrorCode::BAD_REQUEST;
+            state.req.host = value;
         } else if (state.conn_status == ConnectionStatus::NONE && grammar::ci_is_equal("connection", key)) {
             if (grammar::ci_is_equal("keep-alive", value)) {
                 state.conn_status = ConnectionStatus::KEEP_ALIVE;
@@ -200,16 +204,17 @@ HttpParserErrorCode HttpParser::parse_headers(HttpState &state) {
     assert(m_view == "\r\n");
     m_view.remove_prefix(2);
 
-    if (state.version == HttpVersion::HTTP_1_1 && state.host.empty()) {
+    if (state.req.version == HttpVersion::HTTP_1_1 && state.req.host.empty()) {
         LOG_DEBUG("No host header was added.");
         return HttpParserErrorCode::BAD_REQUEST;
     }
     if (state.conn_status == ConnectionStatus::NONE) {
         state.conn_status =
-            (state.version == HttpVersion::HTTP_1_1) ? ConnectionStatus::KEEP_ALIVE : ConnectionStatus::CLOSE;
+            (state.req.version == HttpVersion::HTTP_1_1) ? ConnectionStatus::KEEP_ALIVE : ConnectionStatus::CLOSE;
     }
-    if (state.m_req_content_length == -1 &&
-        (state.method == HttpMethod::POST || state.method == HttpMethod::PUT || state.method == HttpMethod::PATCH)) {
+    if (state.req.content_length == -1 &&
+        (state.req.method == HttpMethod::POST || state.req.method == HttpMethod::PUT ||
+         state.req.method == HttpMethod::PATCH)) {
         return HttpParserErrorCode::LENGTH_REQUIRED;
     }
 

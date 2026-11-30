@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string_view>
@@ -27,6 +28,15 @@ struct MethodObject {
     std::string_view name;
     HttpMethod method;
 };
+
+inline constexpr auto ALLOWED_METHODS = std::to_array({
+    HttpMethod::GET,
+    HttpMethod::HEAD,
+});
+
+inline constexpr bool allowed_method(HttpMethod method) noexcept {
+    return std::find(ALLOWED_METHODS.begin(), ALLOWED_METHODS.end(), method) != ALLOWED_METHODS.end();
+}
 
 inline constexpr std::array<MethodObject, 8> HTTP_METHODS = {{
     {"GET", HttpMethod::GET},
@@ -69,6 +79,8 @@ enum class HttpStatusCode : std::uint16_t {
     SERVICE_UNAVAILABLE = 503,
     GATEWAY_TIMEOUT = 504,
     HTTP_VERSION_NOT_SUPPORTED = 505,
+
+    INVALID_STATE = 0xffff,
 };
 
 constexpr std::string_view to_reason_phrase(HttpStatusCode code) noexcept {
@@ -100,8 +112,9 @@ constexpr std::string_view to_reason_phrase(HttpStatusCode code) noexcept {
         case HttpStatusCode::SERVICE_UNAVAILABLE: return "Service Unavailable";
         case HttpStatusCode::GATEWAY_TIMEOUT: return "Gateway Timeout";
         case HttpStatusCode::HTTP_VERSION_NOT_SUPPORTED: return "HTTP Version Not Supported";
+
+        default: return "Unkown";
     }
-    return "Unknown";
 }
 
 struct GlobalState {

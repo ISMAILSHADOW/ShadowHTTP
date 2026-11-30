@@ -11,3 +11,17 @@
 #else
 #define LOG_DEBUG(fmt, ...) ((void)0)
 #endif
+
+#include <cstdlib>
+#include <iostream>
+#include <source_location>
+
+[[noreturn]] inline void unimplemented(const char *msg = "",
+                                       const std::source_location loc = std::source_location::current()) {
+    std::cerr << "Unimplemented: " << loc.function_name() << " (" << loc.file_name() << ":" << loc.line() << ")";
+    if (msg && msg[0] != '\0') {
+        std::cerr << " - " << msg;
+    }
+    std::cerr << std::endl;
+    std::abort();
+}

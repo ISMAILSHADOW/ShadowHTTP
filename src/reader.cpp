@@ -1,5 +1,6 @@
 #include "reader.h"
 #include "log.h"
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -18,8 +19,25 @@ void HttpReader::align_buffer() {
     }
 }
 
+bool HttpReader::read_headers_section(std::string_view &view) {
+    view = std::string_view(m_buf, m_valid_bytes);
+    size_t pos = view.find(HEADERS_SECTION_MARK);
+    if (pos != NO_POSITION) { // If found
+        pos += 4;             // To get end of headers section.
+        m_valid_bytes -= pos;
+        m_cursor = m_buf + pos;                   // To remember to shift on subsequent calls
+        view = std::string_view(m_buf, pos);      // This is to include only the header section
+        assert(m_valid_bytes <= READ_CHUNK_SIZE); // Checking for underflows
+        return true;
+    }
+    return false;
+}
+
 HttpReaderErrorCode HttpReader::read_until_headers_done(std::string_view &view) {
     align_buffer();
+
+    // This is to skip recv() if the headers fully exist from a previous read.
+    if (read_headers_section(view)) return HttpReaderErrorCode::OK;
 
     do {
         ssize_t bytes = recv(m_socket_fd, m_buf + m_valid_bytes, READ_CHUNK_SIZE - (size_t)m_valid_bytes, 0);
@@ -31,17 +49,8 @@ HttpReaderErrorCode HttpReader::read_until_headers_done(std::string_view &view) 
         }
 
         m_valid_bytes += (size_t)bytes;
-        view = std::string_view(m_buf, m_valid_bytes);
-        size_t pos = view.find(HEADERS_SECTION_MARK);
 
-        if (pos != NO_POSITION) { // If found
-            pos += 4;             // To get end of headers section.
-            m_valid_bytes -= pos;
-            m_cursor = m_buf + pos;                   // To remember to shift on subsequent calls
-            view = std::string_view(m_buf, pos);      // This is to include only the header section
-            assert(m_valid_bytes <= READ_CHUNK_SIZE); // Checking for underflows
-            break;
-        }
+        if (read_headers_section(view)) break;
 
         if (m_valid_bytes == READ_CHUNK_SIZE) {
             LOG_DEBUG("max header size exceeded with no \\r\\n\\r\\r");
@@ -52,6 +61,32 @@ HttpReaderErrorCode HttpReader::read_until_headers_done(std::string_view &view) 
     } while (true); // TODO change the while loop to use epoll or similar mechanisms when you
                     // learn that later
 
+    return HttpReaderErrorCode::OK;
+}
+
+HttpReaderErrorCode HttpReader::consume_request_body(HttpState &state) {
+    if (state.req.content_length == -1) return HttpReaderErrorCode::OK;
+    if (m_valid_bytes >= (size_t)state.req.content_length) { // The body fully exists in the current buffer
+        m_valid_bytes -= (size_t)state.req.content_length;
+        m_cursor += state.req.content_length;
+        return HttpReaderErrorCode::OK;
+    }
+
+    ssize_t total = static_cast<ssize_t>((size_t)state.req.content_length - m_valid_bytes);
+
+    while (total > 0) {
+        ssize_t bytes = recv(m_socket_fd, m_buf, std::min(READ_CHUNK_SIZE, static_cast<size_t>(total)), 0);
+        if (bytes <= 0) {
+            m_valid_bytes = 0;
+            m_cursor = m_buf;
+            if (bytes == -1) return HttpReaderErrorCode::RECV_FAILED;
+            return HttpReaderErrorCode::CONNECTION_CLOSED;
+        }
+
+        total -= bytes;
+    }
+    m_valid_bytes = 0;
+    m_cursor = m_buf;
     return HttpReaderErrorCode::OK;
 }
 

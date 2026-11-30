@@ -10,6 +10,7 @@ enum class HttpParserErrorCode : std::uint8_t {
     BAD_REQUEST,
     URI_TOO_LONG,
     LENGTH_REQUIRED,
+    METHOD_NOT_ALLOWED,
     CONTENT_TOO_LARGE,
     NOT_IMPLEMENTED,
     OK,
@@ -29,20 +30,58 @@ enum class ConnectionStatus : std::uint8_t {
     NONE,
 };
 
-class HttpState {
+class HttpRequest {
   public:
     char decoded_path[MAX_REQUEST_TARGET_SIZE];
     boost::urls::url_view uri{};
     boost::urls::authority_view auth_view{};
     std::string_view host{};
-    int m_resp_content_length = 0;
-    int m_req_content_length = -1;
-    ConnectionStatus conn_status = ConnectionStatus::NONE;
+    int content_length = -1;
     HttpMethod method = HttpMethod::NONE;
     RequestTargetForm rt_form = RequestTargetForm::NONE;
     HttpVersion version = HttpVersion::NONE;
 
+    void reset() { *this = HttpRequest(); }
+};
+
+class HttpResponse {
+  public:
+    int content_length = 0;
+    int file_fd = -1;
+    HttpStatusCode status_code = HttpStatusCode::OK;
+
+    HttpResponse() = default;
+    HttpResponse(const HttpResponse &other) = delete;
+    HttpResponse &operator=(const HttpResponse &other) = delete;
+
+    void set_file_fd(int fd) {
+        if (file_fd != -1) close(file_fd);
+        file_fd = fd;
+    }
+
+    void reset() {
+        if (file_fd != -1) close(file_fd);
+        file_fd = -1;
+        content_length = 0;
+        status_code = HttpStatusCode::OK;
+    }
+
+    ~HttpResponse() {
+        if (file_fd != -1) close(file_fd);
+    }
+};
+
+class HttpState {
+  public:
+    HttpRequest req;
+    HttpResponse res;
+    ConnectionStatus conn_status = ConnectionStatus::NONE;
+
     HttpState() = default;
 
-    void reset() { *this = HttpState(); };
+    void reset() {
+        req.reset();
+        res.reset();
+        conn_status = ConnectionStatus::NONE;
+    };
 };

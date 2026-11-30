@@ -1,12 +1,10 @@
 #include "connection.h"
 #include "constants.h"
+#include "log.h"
 #include "socket.h"
 #include <array>
-#include <chrono>
-#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
-#include <format>
 #include <iostream>
 #include <string_view>
 #include <unistd.h>
@@ -23,6 +21,7 @@ void init_web_root() {
 int main(int argc, char *argv[]) {
     if (argc != 2) {
         std::cerr << "Usage: ./server /<path-to-web-root-directory>/" << std::endl;
+        exit(1);
     }
 
     GS.web_root = argv[1];
@@ -37,9 +36,14 @@ int main(int argc, char *argv[]) {
 
     connections[0].reset(server.accept_connection());
 
+    if (connections[0] == -1) {
+        LOG_DEBUG("Connection wasn't accepted something is wrong.");
+    }
+
     while (true) {
-        if (connections[0].receive() == HttpConnErrorCode::CONNECTION_CLOSED) {
-            std::cerr << "Connection closed." << std::endl;
+        if (connections[0].handle_request() == HttpConnErrorCode::CONNECTION_CLOSED) {
+            connections[0].close_connection();
+            LOG_DEBUG("Connection closed.");
             connections[0].reset(server.accept_connection());
         }
         if (connections[0] == -1) exit(1);

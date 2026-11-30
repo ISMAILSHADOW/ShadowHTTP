@@ -1,6 +1,7 @@
 #pragma once
 
 #include "constants.h"
+#include "state.h"
 #include <string_view>
 #include <unistd.h>
 
@@ -17,6 +18,11 @@ class HttpReader {
     size_t m_valid_bytes;
     int m_socket_fd;
 
+    // Moves any leftover data from previous reads to the start of the buffer so the buffer always
+    // points to the start of the section we're reading
+    void align_buffer();
+    bool read_headers_section(std::string_view &view);
+
   public:
     HttpReader();
     void reset(int socket);
@@ -27,10 +33,7 @@ class HttpReader {
     HttpReader &operator=(HttpReader &&) = delete;
 
     HttpReaderErrorCode read_until_headers_done(std::string_view &view);
-
-    // Moves any leftover data from previous reads to the start of the buffer so the buffer always
-    // points to the start of the section we're reading
-    void align_buffer();
+    HttpReaderErrorCode consume_request_body(HttpState &state);
 
     ~HttpReader();
 };

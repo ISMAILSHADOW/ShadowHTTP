@@ -1,11 +1,14 @@
 #include "connection.h"
+#include "constants.h"
 #include "log.h"
 #include "parser.h"
+#include "reader.h"
+#include "state.h"
 #include "writer.h"
 #include <cassert>
+#include <cstring>
 #include <fcntl.h>
 #include <linux/openat2.h>
-#include <string>
 #include <string_view>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -13,51 +16,116 @@
 
 HttpConnection::HttpConnection() : m_socket_fd{-1} {}
 
-HttpConnErrorCode HttpConnection::parse_request() {
+static int open_file(const char *path) {
+    struct open_how how = {
+        .flags = O_RDONLY | O_NOFOLLOW,
+        .mode = 0,
+        .resolve = RESOLVE_IN_ROOT,
+    };
+
+    int file_fd = openat2(GS.web_root_fd, path, &how, sizeof(struct open_how));
+    if (file_fd == -1) LOG_DEBUG("Failed to open file: %s %s", path, strerror(errno));
+
+    return file_fd;
+}
+
+static ssize_t get_file_size(int file_fd) {
+    if (file_fd == -1) return -1;
+    struct stat sb;
+
+    if (fstat(file_fd, &sb) == -1) {
+        LOG_DEBUG("fstat() failed: %s", strerror(errno));
+        return -1;
+    }
+
+    // Checks if it's a file.
+    if ((sb.st_mode & S_IFMT) != S_IFREG) return -1;
+    return sb.st_size;
+}
+
+static HttpStatusCode map_reader_error(HttpReaderErrorCode err) {
+    switch (err) {
+        case HttpReaderErrorCode::HEADER_SIZE_TOO_LARGE: return HttpStatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE;
+        default: return HttpStatusCode::INVALID_STATE;
+    }
+}
+
+static HttpStatusCode map_parser_error(HttpParserErrorCode err) {
+    switch (err) {
+        case HttpParserErrorCode::BAD_REQUEST: return HttpStatusCode::BAD_REQUEST;
+        case HttpParserErrorCode::INVALID_METHOD: return HttpStatusCode::NOT_IMPLEMENTED;
+        case HttpParserErrorCode::NOT_IMPLEMENTED: return HttpStatusCode::NOT_IMPLEMENTED;
+        case HttpParserErrorCode::UNSUPPORTED_VERSION: return HttpStatusCode::HTTP_VERSION_NOT_SUPPORTED;
+        case HttpParserErrorCode::METHOD_NOT_ALLOWED: return HttpStatusCode::METHOD_NOT_ALLOWED;
+        case HttpParserErrorCode::LENGTH_REQUIRED: return HttpStatusCode::LENGTH_REQUIRED;
+        case HttpParserErrorCode::URI_TOO_LONG: return HttpStatusCode::URI_TOO_LONG;
+        case HttpParserErrorCode::CONTENT_TOO_LARGE: return HttpStatusCode::CONTENT_TOO_LARGE;
+        default: return HttpStatusCode::INVALID_STATE;
+    }
+}
+
+void HttpConnection::prepare_file_response() {
+    int file_fd;
+    if (strcmp(state.req.decoded_path, "/") == 0)
+        file_fd = open_file("index.html");
+    else
+        file_fd = open_file(state.req.decoded_path);
+    state.res.set_file_fd(file_fd);
+    if (file_fd == -1) {
+        state.res.status_code = HttpStatusCode::NOT_FOUND;
+        return;
+    }
+
+    ssize_t size = get_file_size(file_fd);
+    if (size == -1) {
+        state.res.status_code = HttpStatusCode::INTERNAL_SERVER_ERROR;
+        return;
+    }
+    state.res.content_length = (int)size;
+}
+
+HttpConnErrorCode HttpConnection::handle_request() {
     std::string_view view;
     if (auto ret = reader.read_until_headers_done(view); ret != HttpReaderErrorCode::OK) {
-        LOG_DEBUG("TcpConnection::receive() Error: %d", (int)ret);
+        if (ret != HttpReaderErrorCode::CONNECTION_CLOSED) {
+            LOG_DEBUG("Failed to read headers: %d", (int)ret);
+        }
+        if (ret == HttpReaderErrorCode::HEADER_SIZE_TOO_LARGE) {
+            state.res.status_code = map_reader_error(ret);
+            state.conn_status = ConnectionStatus::CLOSE;
+            // TODO: Send an error to close the connection.
+        }
         return HttpConnErrorCode::CONNECTION_CLOSED;
     }
 
+    // Remember that after parsing, anything in the read buffer should be free to override.
     HttpParser parser(view);
-    if (auto ret = parser.parse_request_line(state); ret != HttpParserErrorCode::OK) {
-        LOG_DEBUG("Failed to parse request line: %d", (int)ret);
+    HttpParserErrorCode parse_err;
+    parse_err = parser.parse_request_line(state);
+
+    if (parse_err == HttpParserErrorCode::OK) {
+        parse_err = parser.parse_headers(state);
+    }
+
+    if (parse_err != HttpParserErrorCode::OK) {
+        LOG_DEBUG("Failed to parse request: %d", (int)parse_err);
+        state.res.status_code = map_parser_error(parse_err);
+        state.conn_status = ConnectionStatus::CLOSE;
+    } else {
+        if (auto ret = reader.consume_request_body(state); ret != HttpReaderErrorCode::OK) {
+            LOG_DEBUG("Failed to consume request body: %d", (int)ret);
+            return HttpConnErrorCode::CONNECTION_CLOSED;
+        }
+        prepare_file_response();
+    }
+
+    if (auto ret = writer.send_response(state); ret != HttpWriterErrorCode::OK)
         return HttpConnErrorCode::CONNECTION_CLOSED;
-    }
 
-    if (auto ret = parser.parse_headers(state); ret != HttpParserErrorCode::OK) {
-        LOG_DEBUG("Failed to parse request headers: %d", (int)ret);
-        return HttpConnErrorCode::CONNECTION_CLOSED;
-    }
+    if (state.conn_status == ConnectionStatus::CLOSE) return HttpConnErrorCode::CONNECTION_CLOSED;
 
-    return HttpConnErrorCode::OK;
-}
-
-HttpConnErrorCode HttpConnection::send_response() {
-    if (writer.open_file(state) != HttpWriterErrorCode::OK) {
-        return HttpConnErrorCode::ERROR_BUT_KEEP_ALIVE;
-    }
-
-    if (writer.get_file_size(state) != HttpWriterErrorCode::OK) {
-        return HttpConnErrorCode::CONNECTION_CLOSED;
-    }
-
-    if (writer.write_response_headers(state) != HttpWriterErrorCode::OK) {
-        return HttpConnErrorCode::CONNECTION_CLOSED;
-    }
-
-    if (writer.send_file() != HttpWriterErrorCode::OK) {
-        return HttpConnErrorCode::CONNECTION_CLOSED;
-    }
-
-    return HttpConnErrorCode::OK;
-}
-
-HttpConnErrorCode HttpConnection::receive() {
-    if (auto ret = parse_request(); ret != HttpConnErrorCode::OK) return ret;
-    if (auto ret = send_response(); ret != HttpConnErrorCode::OK) return ret;
     writer.reset(m_socket_fd);
+    state.reset();
     return HttpConnErrorCode::OK;
 }
 
@@ -69,6 +137,12 @@ void HttpConnection::reset(int socket) {
     m_socket_fd = socket;
     reader.reset(socket);
     writer.reset(socket);
+    state.reset();
+}
+
+void HttpConnection::close_connection() {
+    if (m_socket_fd != -1) close(m_socket_fd);
+    m_socket_fd = -1;
     state.reset();
 }
 

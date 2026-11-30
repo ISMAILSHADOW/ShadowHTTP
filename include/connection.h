@@ -26,9 +26,11 @@ class HttpConnection {
     HttpConnection &operator=(const HttpConnection &) = delete;
     HttpConnection &operator=(HttpConnection &&) = delete;
 
-    HttpConnErrorCode receive();
+    HttpConnErrorCode handle_request();
     HttpConnErrorCode parse_request();
     HttpConnErrorCode send_response();
+    void close_connection();
+    void prepare_file_response();
     void reset(int socket);
 
     bool operator==(const HttpConnection &other) const;
