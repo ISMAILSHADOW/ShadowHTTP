@@ -30,7 +30,7 @@ class HttpWriter {
     HttpWriterErrorCode write_status_line(HttpState &state);
     HttpWriterErrorCode write_response_headers(HttpState &state);
     HttpWriterErrorCode write_header(std::string_view key, std::string_view value);
-    HttpWriterErrorCode write_header(std::string_view key, int);
+    HttpWriterErrorCode write_header(std::string_view key, ssize_t);
     HttpWriterErrorCode
     write_date_header(std::chrono::time_point<std::chrono::system_clock, std::chrono::seconds> time);
 

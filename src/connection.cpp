@@ -29,19 +29,20 @@ static int open_file(const char *path) {
     return file_fd;
 }
 
-static ssize_t get_file_size(int file_fd) {
-    if (file_fd == -1) return -1;
-    struct stat sb;
+static bool get_file_stat(int file_fd, struct stat &stat) {
+    if (file_fd == -1) return false;
 
-    if (fstat(file_fd, &sb) == -1) {
+    if (fstat(file_fd, &stat) == -1) {
         LOG_DEBUG("fstat() failed: %s", strerror(errno));
-        return -1;
+        return false;
     }
 
-    // Checks if it's a file.
-    if ((sb.st_mode & S_IFMT) != S_IFREG) return -1;
-    return sb.st_size;
+    return true;
 }
+
+static ssize_t get_file_size(struct stat &stat) { return stat.st_size; }
+
+static bool is_regular_file(struct stat &stat) { return S_ISREG(stat.st_mode); }
 
 static HttpStatusCode map_reader_error(HttpReaderErrorCode err) {
     switch (err) {
@@ -70,18 +71,28 @@ void HttpConnection::prepare_file_response() {
         file_fd = open_file("index.html");
     else
         file_fd = open_file(state.req.decoded_path);
+
     state.res.set_file_fd(file_fd);
+
     if (file_fd == -1) {
         state.res.status_code = HttpStatusCode::NOT_FOUND;
         return;
     }
 
-    ssize_t size = get_file_size(file_fd);
-    if (size == -1) {
+    struct stat stat;
+    if (!get_file_stat(file_fd, stat)) {
         state.res.status_code = HttpStatusCode::INTERNAL_SERVER_ERROR;
+        state.res.close_open_file();
         return;
     }
-    state.res.content_length = (int)size;
+
+    if (!is_regular_file(stat)) {
+        state.res.status_code = HttpStatusCode::NOT_FOUND;
+        state.res.close_open_file();
+        return;
+    }
+
+    state.res.content_length = get_file_size(stat);
 }
 
 HttpConnErrorCode HttpConnection::handle_request() {

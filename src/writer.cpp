@@ -87,7 +87,7 @@ HttpWriterErrorCode HttpWriter::write_header(std::string_view key, std::string_v
     return HttpWriterErrorCode::OK;
 }
 
-HttpWriterErrorCode HttpWriter::write_header(std::string_view key, int value) {
+HttpWriterErrorCode HttpWriter::write_header(std::string_view key, ssize_t value) {
     if (static_cast<size_t>(m_bytes_in_buf) + key.size() + 2 + MAXIMUM_INT_DIGITS + 4 > WRITE_CHUNK_SIZE)
         return HttpWriterErrorCode::WRITE_FAILED;
 

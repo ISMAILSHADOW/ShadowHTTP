@@ -36,7 +36,7 @@ class HttpRequest {
     boost::urls::url_view uri{};
     boost::urls::authority_view auth_view{};
     std::string_view host{};
-    int content_length = -1;
+    ssize_t content_length = -1;
     HttpMethod method = HttpMethod::NONE;
     RequestTargetForm rt_form = RequestTargetForm::NONE;
     HttpVersion version = HttpVersion::NONE;
@@ -46,7 +46,7 @@ class HttpRequest {
 
 class HttpResponse {
   public:
-    int content_length = 0;
+    ssize_t content_length = 0;
     int file_fd = -1;
     HttpStatusCode status_code = HttpStatusCode::OK;
 
@@ -57,6 +57,11 @@ class HttpResponse {
     void set_file_fd(int fd) {
         if (file_fd != -1) close(file_fd);
         file_fd = fd;
+    }
+
+    void close_open_file() {
+        if (file_fd != -1) close(file_fd);
+        file_fd = -1;
     }
 
     void reset() {

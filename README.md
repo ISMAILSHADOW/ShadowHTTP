@@ -16,15 +16,16 @@ The core focus of this server is performance and low memory foortprint achieved 
 - Add a multithreaded worker pool and task queue to decouple connection handling from request processing.
 
 ## Building and Running
-Compiled with strict warnings and optimizations (`-O3`, `-flto`, `-Werror`).
+Compiled with `clang++` (`-std=c++20`, `-Wall`, `-Wextra`, `-Wconversion`, `-Wsign-conversion`, `-Wpedantic`, `-Werror`, `-fno-exceptions`). Supports `debug` (`-g -O0`, default) and `release` (`-O3 -flto -DNDEBUG`) builds on Linux.
 
 ```bash
 # Clone the repository
 git clone https://github.com/ISMAILSHADOW/ShadowHTTP.git
 cd ShadowHTTP
 
-# Build the server
+# Build the server (omit 'release' for debug mode)
 ./build.sh release
 
-# Run the server
-./build/bin/server
+# Run the server (serves static files from the given web root on 127.0.0.1:8080)
+./build/bin/server /<path-to-web-root-directory>/
+```

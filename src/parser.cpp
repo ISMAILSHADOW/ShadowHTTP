@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string_view>
+#include <sys/types.h>
 
 using namespace boost::urls;
 
@@ -181,10 +182,10 @@ HttpParserErrorCode HttpParser::parse_headers(HttpState &state) {
 
             if (!r || *r > INT_MAX) return HttpParserErrorCode::BAD_REQUEST;
             if (*r > MAX_REQUEST_BODY_SIZE) return HttpParserErrorCode::CONTENT_TOO_LARGE;
-            if (state.req.content_length != -1 && (int)*r != state.req.content_length)
+            if (state.req.content_length != -1 && (ssize_t)*r != state.req.content_length)
                 return HttpParserErrorCode::BAD_REQUEST;
 
-            state.req.content_length = (int)*r;
+            state.req.content_length = (ssize_t)*r;
         } else if (grammar::ci_is_equal("host", key)) {
             if (!state.req.host.empty()) return HttpParserErrorCode::BAD_REQUEST;
             state.req.host = value;
