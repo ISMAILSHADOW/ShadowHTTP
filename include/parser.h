@@ -1,8 +1,6 @@
 #pragma once
 
 #include "state.h"
-#include <boost/url.hpp>
-#include <boost/url/authority_view.hpp>
 #include <string_view>
 
 class HttpParser {

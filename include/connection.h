@@ -4,7 +4,6 @@
 #include "state.h"
 #include "writer.h"
 #include <cstdint>
-#include <sys/types.h>
 
 enum class HttpConnErrorCode : std::uint8_t {
     OK,
@@ -27,8 +26,6 @@ class HttpConnection {
     HttpConnection &operator=(HttpConnection &&) = delete;
 
     HttpConnErrorCode handle_request();
-    HttpConnErrorCode parse_request();
-    HttpConnErrorCode send_response();
     void close_connection();
     void prepare_file_response();
     void reset(int socket);

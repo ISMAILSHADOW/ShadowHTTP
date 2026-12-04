@@ -1,7 +1,10 @@
 #include "socket.h"
 #include "constants.h"
+#include <cerrno>
 #include <cstring>
 #include <iostream>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 // The class for the server's tcp socket.

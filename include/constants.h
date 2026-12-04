@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
@@ -23,31 +24,31 @@ inline constexpr size_t NO_POSITION = std::string_view::npos;
 
 inline constexpr int MAXIMUM_INT_DIGITS = 20;
 
-enum class HttpMethod : std::uint8_t { GET, HEAD, CONNECT, POST, PUT, PATCH, DELETE, OPTIONS, NONE };
-struct MethodObject {
+enum class HttpMethodEnum : std::uint8_t { GET, HEAD, CONNECT, POST, PUT, PATCH, DELETE, OPTIONS, NONE };
+struct HttpMethod {
     std::string_view name;
-    HttpMethod method;
+    HttpMethodEnum type;
 };
 
 inline constexpr auto ALLOWED_METHODS = std::to_array({
-    HttpMethod::GET,
-    HttpMethod::HEAD,
+    HttpMethodEnum::GET,
+    HttpMethodEnum::HEAD,
 });
 
-inline constexpr bool allowed_method(HttpMethod method) noexcept {
+inline constexpr bool allowed_method(HttpMethodEnum method) noexcept {
     return std::find(ALLOWED_METHODS.begin(), ALLOWED_METHODS.end(), method) != ALLOWED_METHODS.end();
 }
 
-inline constexpr std::array<MethodObject, 8> HTTP_METHODS = {{
-    {"GET", HttpMethod::GET},
-    {"HEAD", HttpMethod::HEAD},
-    {"CONNECT", HttpMethod::CONNECT},
-    {"POST", HttpMethod::POST},
-    {"PUT", HttpMethod::PUT},
-    {"PATCH", HttpMethod::PATCH},
-    {"DELETE", HttpMethod::DELETE},
-    {"OPTIONS", HttpMethod::OPTIONS},
-}};
+inline constexpr auto HTTP_METHODS = std::to_array<HttpMethod>({
+    {"GET", HttpMethodEnum::GET},
+    {"HEAD", HttpMethodEnum::HEAD},
+    {"CONNECT", HttpMethodEnum::CONNECT},
+    {"POST", HttpMethodEnum::POST},
+    {"PUT", HttpMethodEnum::PUT},
+    {"PATCH", HttpMethodEnum::PATCH},
+    {"DELETE", HttpMethodEnum::DELETE},
+    {"OPTIONS", HttpMethodEnum::OPTIONS},
+});
 
 enum class HttpVersion : std::uint8_t { HTTP_1_0, HTTP_1_1, NONE };
 
@@ -113,7 +114,7 @@ constexpr std::string_view to_reason_phrase(HttpStatusCode code) noexcept {
         case HttpStatusCode::GATEWAY_TIMEOUT: return "Gateway Timeout";
         case HttpStatusCode::HTTP_VERSION_NOT_SUPPORTED: return "HTTP Version Not Supported";
 
-        default: return "Unkown";
+        default: return "Unknown";
     }
 }
 

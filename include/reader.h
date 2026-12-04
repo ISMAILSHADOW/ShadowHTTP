@@ -2,8 +2,9 @@
 
 #include "constants.h"
 #include "state.h"
+#include <cstddef>
+#include <cstdint>
 #include <string_view>
-#include <unistd.h>
 
 enum class HttpReaderErrorCode : std::uint8_t {
     OK,

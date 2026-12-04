@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <netdb.h>
 
 // The class for the server's tcp socket.

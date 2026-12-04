@@ -2,11 +2,12 @@
 #include "log.h"
 #include <algorithm>
 #include <cassert>
-#include <cstdio>
+#include <cstddef>
 #include <cstring>
 #include <sys/socket.h>
+#include <sys/types.h>
 
-HttpReader::HttpReader() : m_cursor(m_buf), m_valid_bytes(0) {}
+HttpReader::HttpReader() : m_cursor(m_buf), m_valid_bytes(0), m_socket_fd(-1) {}
 
 void HttpReader::align_buffer() {
     // Just being paranoid to catch bugs early.

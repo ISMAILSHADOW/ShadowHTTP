@@ -13,8 +13,7 @@
 #include <cassert>
 #include <climits>
 #include <cstddef>
-#include <cstdio>
-#include <cstring>
+#include <cstdint>
 #include <string_view>
 #include <sys/types.h>
 
@@ -66,7 +65,7 @@ static bool handle_origin_form(HttpState &state, const std::string_view request_
 static bool handle_asterisk_form(HttpState &state) {
     state.req.rt_form = RequestTargetForm::ASTERISK_FORM;
 
-    if (state.req.method != HttpMethod::OPTIONS) return false;
+    if (state.req.method.type != HttpMethodEnum::OPTIONS) return false;
     return true;
 }
 
@@ -95,16 +94,16 @@ bool HttpParser::consume_char(const char c) {
 bool HttpParser::consume_one_space() { return consume_char(' '); }
 
 HttpParserErrorCode HttpParser::parse_request_line(HttpState &state) {
-    for (const MethodObject &m : HTTP_METHODS) {
+    for (const HttpMethod &m : HTTP_METHODS) {
         if (m_view.starts_with(m.name)) {
-            state.req.method = m.method;
+            state.req.method = m;
             m_view.remove_prefix(m.name.size());
             break;
         }
     }
 
-    if (state.req.method == HttpMethod::NONE) return HttpParserErrorCode::NOT_IMPLEMENTED;
-    if (!allowed_method(state.req.method)) return HttpParserErrorCode::METHOD_NOT_ALLOWED;
+    if (state.req.method.type == HttpMethodEnum::NONE) return HttpParserErrorCode::NOT_IMPLEMENTED;
+    if (!allowed_method(state.req.method.type)) return HttpParserErrorCode::METHOD_NOT_ALLOWED;
 
     if (!consume_one_space()) return HttpParserErrorCode::BAD_REQUEST;
 
@@ -114,7 +113,7 @@ HttpParserErrorCode HttpParser::parse_request_line(HttpState &state) {
     std::string_view request_target = m_view.substr(0, pos);
     if (request_target.size() >= MAX_REQUEST_TARGET_SIZE) return HttpParserErrorCode::URI_TOO_LONG;
 
-    if (state.req.method == HttpMethod::CONNECT) {
+    if (state.req.method.type == HttpMethodEnum::CONNECT) {
         if (!handle_authority_form(state, request_target)) return HttpParserErrorCode::BAD_REQUEST;
         return HttpParserErrorCode::NOT_IMPLEMENTED;
     } else if (m_view.front() == '/') { // Only origin form is currently implemented.
@@ -173,7 +172,7 @@ HttpParserErrorCode HttpParser::parse_headers(HttpState &state) {
             return HttpParserErrorCode::BAD_REQUEST;
         }
         if (header_value_charset.find_if_not(value.data(), value.data() + value.size()) != value.end()) {
-            LOG_DEBUG("Invalid character used in header value: %.*s", (int)key.size(), key.data());
+            LOG_DEBUG("Invalid character used in header value: %.*s", (int)value.size(), value.data());
             return HttpParserErrorCode::BAD_REQUEST;
         }
 
@@ -214,8 +213,8 @@ HttpParserErrorCode HttpParser::parse_headers(HttpState &state) {
             (state.req.version == HttpVersion::HTTP_1_1) ? ConnectionStatus::KEEP_ALIVE : ConnectionStatus::CLOSE;
     }
     if (state.req.content_length == -1 &&
-        (state.req.method == HttpMethod::POST || state.req.method == HttpMethod::PUT ||
-         state.req.method == HttpMethod::PATCH)) {
+        (state.req.method.type == HttpMethodEnum::POST || state.req.method.type == HttpMethodEnum::PUT ||
+         state.req.method.type == HttpMethodEnum::PATCH)) {
         return HttpParserErrorCode::LENGTH_REQUIRED;
     }
 

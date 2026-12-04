@@ -1,8 +1,11 @@
 #pragma once
 
 #include "constants.h"
+#include <boost/url/authority_view.hpp>
 #include <boost/url/url_view.hpp>
 #include <cstdint>
+#include <string_view>
+#include <unistd.h>
 
 enum class HttpParserErrorCode : std::uint8_t {
     INVALID_METHOD,
@@ -37,7 +40,7 @@ class HttpRequest {
     boost::urls::authority_view auth_view{};
     std::string_view host{};
     ssize_t content_length = -1;
-    HttpMethod method = HttpMethod::NONE;
+    HttpMethod method = {.name = "None", .type = HttpMethodEnum::NONE};
     RequestTargetForm rt_form = RequestTargetForm::NONE;
     HttpVersion version = HttpVersion::NONE;
 

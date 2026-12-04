@@ -2,13 +2,13 @@
 #include "constants.h"
 #include "log.h"
 #include "state.h"
+#include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cstring>
-#include <fcntl.h>
 #include <format>
 #include <string_view>
 #include <sys/socket.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 HttpWriterErrorCode HttpWriter::flush_buffer() {
@@ -106,30 +106,14 @@ HttpWriterErrorCode HttpWriter::write_header(std::string_view key, ssize_t value
     return HttpWriterErrorCode::OK;
 }
 
-HttpWriterErrorCode
-HttpWriter::write_date_header(std::chrono::time_point<std::chrono::system_clock, std::chrono::seconds> time) {
-    auto res = std::format_to_n(m_buf + m_bytes_in_buf, (ssize_t)WRITE_CHUNK_SIZE - m_bytes_in_buf,
-                                "Date: {:%a, %d %b %Y %T GMT}\r\n", time);
-
-    if (m_bytes_in_buf + res.size + 2 > static_cast<ssize_t>(WRITE_CHUNK_SIZE))
-        return HttpWriterErrorCode::WRITING_HEADERS_FAILED;
-
-    m_bytes_in_buf += res.size;
-
-    return HttpWriterErrorCode::OK;
-}
-
 HttpWriterErrorCode HttpWriter::write_status_line(HttpState &state) {
     const std::string_view ver = (state.req.version == HttpVersion::HTTP_1_0) ? "HTTP/1.0" : "HTTP/1.1";
-    auto res = std::format_to_n(m_buf, WRITE_CHUNK_SIZE, "{} {} {}\r\n", ver, static_cast<int>(state.res.status_code),
-                                to_reason_phrase(state.res.status_code));
-
-    if (static_cast<size_t>(res.size) + 2 > WRITE_CHUNK_SIZE) {
+    auto err = write_formatted("{} {} {}\r\n", ver, static_cast<int>(state.res.status_code),
+                               to_reason_phrase(state.res.status_code));
+    if (err != HttpWriterErrorCode::OK) {
         LOG_DEBUG("Somehow writing the response headers overflowed the response buffer! What the heck did I do?");
-        return HttpWriterErrorCode::WRITING_HEADERS_FAILED;
     }
-    m_bytes_in_buf += res.size;
-    return HttpWriterErrorCode::OK;
+    return err;
 }
 
 HttpWriterErrorCode HttpWriter::write_response_headers(HttpState &state) {
@@ -139,7 +123,13 @@ HttpWriterErrorCode HttpWriter::write_response_headers(HttpState &state) {
     if (auto err = write_status_line(state); err != HttpWriterErrorCode::OK) return err;
     if (auto err = write_header("Content-Length", state.res.content_length); err != HttpWriterErrorCode::OK) return err;
     if (auto err = write_header("Connection", conn_status); err != HttpWriterErrorCode::OK) return err;
-    if (auto err = write_date_header(time); err != HttpWriterErrorCode::OK) return err;
+    if (auto err = write_formatted("Date: {:%a, %d %b %Y %T GMT}\r\n", time); err != HttpWriterErrorCode::OK)
+        return err;
+
+    if (state.res.status_code == HttpStatusCode::METHOD_NOT_ALLOWED) {
+        // TODO: Let's make it dynamic later
+        if (auto err = write_formatted("Allow: {}, {}\r\n", "GET", "HEAD"); err != HttpWriterErrorCode::OK) return err;
+    }
 
     if (auto err = write("\r\n"); err != HttpWriterErrorCode::OK) return err;
     return HttpWriterErrorCode::OK;
@@ -149,7 +139,7 @@ HttpWriterErrorCode HttpWriter::send_response(HttpState &state) {
     HttpWriterErrorCode err;
     if (err = write_response_headers(state); err != HttpWriterErrorCode::OK) return err;
 
-    if (state.res.status_code == HttpStatusCode::OK && state.req.method != HttpMethod::HEAD) {
+    if (state.res.status_code == HttpStatusCode::OK && state.req.method.type != HttpMethodEnum::HEAD) {
         if (state.res.file_fd != -1) return send_file(state.res.file_fd);
     }
     return flush_buffer();

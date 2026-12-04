@@ -3,6 +3,8 @@
 #include "log.h"
 #include "socket.h"
 #include <array>
+#include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>

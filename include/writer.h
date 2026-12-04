@@ -3,8 +3,11 @@
 #include "constants.h"
 #include "state.h"
 #include <chrono>
+#include <cstdint>
+#include <format>
 #include <string_view>
 #include <unistd.h>
+#include <utility>
 
 enum class HttpWriterErrorCode : std::uint8_t {
     OK,
@@ -31,8 +34,19 @@ class HttpWriter {
     HttpWriterErrorCode write_response_headers(HttpState &state);
     HttpWriterErrorCode write_header(std::string_view key, std::string_view value);
     HttpWriterErrorCode write_header(std::string_view key, ssize_t);
-    HttpWriterErrorCode
-    write_date_header(std::chrono::time_point<std::chrono::system_clock, std::chrono::seconds> time);
+
+    template <typename... T>
+    HttpWriterErrorCode write_formatted(std::format_string<T...> format, T &&...args) {
+        auto res = std::format_to_n(m_buf + m_bytes_in_buf, (ssize_t)WRITE_CHUNK_SIZE - m_bytes_in_buf, format,
+                                    std::forward<T>(args)...);
+
+        if (m_bytes_in_buf + res.size + 2 > static_cast<ssize_t>(WRITE_CHUNK_SIZE))
+            return HttpWriterErrorCode::WRITING_HEADERS_FAILED;
+
+        m_bytes_in_buf += res.size;
+
+        return HttpWriterErrorCode::OK;
+    }
 
   public:
     HttpWriter() = default;

@@ -5,12 +5,11 @@
 #include "reader.h"
 #include "state.h"
 #include "writer.h"
-#include <cassert>
+#include <cerrno>
 #include <cstring>
 #include <fcntl.h>
 #include <linux/openat2.h>
 #include <string_view>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -104,7 +103,7 @@ HttpConnErrorCode HttpConnection::handle_request() {
         if (ret == HttpReaderErrorCode::HEADER_SIZE_TOO_LARGE) {
             state.res.status_code = map_reader_error(ret);
             state.conn_status = ConnectionStatus::CLOSE;
-            // TODO: Send an error to close the connection.
+            writer.send_response(state);
         }
         return HttpConnErrorCode::CONNECTION_CLOSED;
     }
