@@ -118,6 +118,24 @@ constexpr std::string_view to_reason_phrase(HttpStatusCode code) noexcept {
     }
 }
 
+struct ContentType {
+    std::string_view ext;
+    std::string_view value;
+};
+
+inline constexpr auto CONTENT_TYPES = std::to_array<ContentType>({
+
+    {".html", "text/html; charset=utf-8"},
+    {".css", "text/css"},
+    {".js", "application/javascript"},
+    {".png", "image/png"},
+    {".jpg", "image/jpeg"},
+    {".jpeg", "image/jpeg"},
+    {".svg", "image/svg+xml"},
+    {".json", "application/json"},
+
+});
+
 struct GlobalState {
     std::string_view web_root = "";
     int web_root_fd;

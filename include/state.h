@@ -36,6 +36,7 @@ enum class ConnectionStatus : std::uint8_t {
 class HttpRequest {
   public:
     char decoded_path[MAX_REQUEST_TARGET_SIZE];
+    std::string_view decode_path_view;
     boost::urls::url_view uri{};
     boost::urls::authority_view auth_view{};
     std::string_view host{};
@@ -49,6 +50,7 @@ class HttpRequest {
 
 class HttpResponse {
   public:
+    std::string_view content_type = "application/octet-stream";
     ssize_t content_length = 0;
     int file_fd = -1;
     HttpStatusCode status_code = HttpStatusCode::OK;
@@ -62,6 +64,15 @@ class HttpResponse {
         file_fd = fd;
     }
 
+    void set_content_type(std::string_view path) {
+        for (const auto &[ext, value] : CONTENT_TYPES) {
+            if (path.ends_with(ext)) {
+                content_type = value;
+                return;
+            }
+        }
+    }
+
     void close_open_file() {
         if (file_fd != -1) close(file_fd);
         file_fd = -1;
@@ -71,6 +82,7 @@ class HttpResponse {
         if (file_fd != -1) close(file_fd);
         file_fd = -1;
         content_length = 0;
+        content_type = "application/octet-stream";
         status_code = HttpStatusCode::OK;
     }
 

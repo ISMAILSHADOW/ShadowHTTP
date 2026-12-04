@@ -10,6 +10,7 @@
 #include <boost/url/grammar/lut_chars.hpp>
 #include <boost/url/grammar/string_token.hpp>
 #include <boost/url/pct_string_view.hpp>
+#include <boost/url/string_view.hpp>
 #include <cassert>
 #include <climits>
 #include <cstddef>
@@ -36,6 +37,7 @@ static bool decode_path(HttpState &state) {
         state.req.decoded_path[idx++] = c;
     }
     state.req.decoded_path[idx] = '\0';
+    state.req.decode_path_view = std::string_view(state.req.decoded_path, idx);
     return true;
 }
 

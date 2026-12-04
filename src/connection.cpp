@@ -5,8 +5,6 @@
 #include "reader.h"
 #include "state.h"
 #include "writer.h"
-#include <cerrno>
-#include <cstring>
 #include <fcntl.h>
 #include <linux/openat2.h>
 #include <string_view>
@@ -66,9 +64,10 @@ static HttpStatusCode map_parser_error(HttpParserErrorCode err) {
 
 void HttpConnection::prepare_file_response() {
     int file_fd;
-    if (strcmp(state.req.decoded_path, "/") == 0)
+    if (state.req.decode_path_view == "/") {
+        state.req.decode_path_view = "index.html";
         file_fd = open_file("index.html");
-    else
+    } else
         file_fd = open_file(state.req.decoded_path);
 
     state.res.set_file_fd(file_fd);
@@ -90,6 +89,8 @@ void HttpConnection::prepare_file_response() {
         state.res.close_open_file();
         return;
     }
+
+    state.res.set_content_type(state.req.decode_path_view);
 
     state.res.content_length = get_file_size(stat);
 }

@@ -1,5 +1,6 @@
 #include "socket.h"
 #include "constants.h"
+#include "log.h"
 #include <cerrno>
 #include <cstring>
 #include <iostream>
@@ -86,6 +87,7 @@ int TcpSocket::accept_connection() {
     struct sockaddr_storage addr;
     socklen_t len = sizeof(addr);
     int sock_fd = accept(m_sock_fd, (struct sockaddr *)&addr, &len);
+    LOG_DEBUG("Accepted connection.");
     if (sock_fd == -1)
         std::cerr << "Unable to accept connection on port: " << m_port << " " << strerror(errno) << std::endl;
     return sock_fd;

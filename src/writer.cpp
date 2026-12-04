@@ -2,7 +2,6 @@
 #include "constants.h"
 #include "log.h"
 #include "state.h"
-#include <cerrno>
 #include <charconv>
 #include <chrono>
 #include <cstring>
@@ -125,6 +124,10 @@ HttpWriterErrorCode HttpWriter::write_response_headers(HttpState &state) {
     if (auto err = write_header("Connection", conn_status); err != HttpWriterErrorCode::OK) return err;
     if (auto err = write_formatted("Date: {:%a, %d %b %Y %T GMT}\r\n", time); err != HttpWriterErrorCode::OK)
         return err;
+
+    if (state.res.status_code == HttpStatusCode::OK) {
+        if (auto err = write_header("Content-Type", state.res.content_type); err != HttpWriterErrorCode::OK) return err;
+    }
 
     if (state.res.status_code == HttpStatusCode::METHOD_NOT_ALLOWED) {
         // TODO: Let's make it dynamic later
