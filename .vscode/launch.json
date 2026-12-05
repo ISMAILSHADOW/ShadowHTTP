@@ -8,7 +8,7 @@
             "name": "Launch",
             "type": "lldb",
             "request": "launch",
-            "program": "${workspaceRoot}/build/bin/server",
+            "program": "${workspaceRoot}/build/bin/debug",
             "args": [
                 "/home/ismailshadow/Programming/C++/Sherver/"
             ],
