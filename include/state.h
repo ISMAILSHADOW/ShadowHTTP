@@ -45,7 +45,21 @@ class HttpRequest {
     RequestTargetForm rt_form = RequestTargetForm::NONE;
     HttpVersion version = HttpVersion::NONE;
 
-    void reset() { *this = HttpRequest(); }
+    HttpRequest() = default;
+    HttpRequest(const HttpRequest &other) = delete;
+    HttpRequest &operator=(const HttpRequest &other) = delete;
+
+    void reset() {
+        decoded_path[0] = '\0';
+        decode_path_view = {};
+        uri = boost::urls::url_view();
+        auth_view = {};
+        host = {};
+        content_length = -1;
+        method = {.name = "None", .type = HttpMethodEnum::NONE};
+        rt_form = RequestTargetForm::NONE;
+        version = HttpVersion::NONE;
+    }
 };
 
 class HttpResponse {
@@ -60,7 +74,7 @@ class HttpResponse {
     HttpResponse &operator=(const HttpResponse &other) = delete;
 
     void set_file_fd(int fd) {
-        if (file_fd != -1) close(file_fd);
+        close_open_file();
         file_fd = fd;
     }
 
@@ -79,16 +93,13 @@ class HttpResponse {
     }
 
     void reset() {
-        if (file_fd != -1) close(file_fd);
-        file_fd = -1;
+        close_open_file();
         content_length = 0;
         content_type = "application/octet-stream";
         status_code = HttpStatusCode::OK;
     }
 
-    ~HttpResponse() {
-        if (file_fd != -1) close(file_fd);
-    }
+    ~HttpResponse() { close_open_file(); }
 };
 
 class HttpState {

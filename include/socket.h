@@ -13,6 +13,11 @@ class TcpSocket {
   public:
     TcpSocket();
 
+    TcpSocket(const TcpSocket &other) = delete;
+    TcpSocket &operator=(const TcpSocket &other) = delete;
+    TcpSocket(TcpSocket &&other) = delete;
+    TcpSocket &operator=(TcpSocket &&other) = delete;
+
     bool init(const char *ip_or_domain = "127.0.0.1", const char *port = "0");
 
     bool start();
