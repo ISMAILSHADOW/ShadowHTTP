@@ -11,16 +11,14 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-HttpConnection::HttpConnection() : m_socket_fd{-1} {}
-
-static int open_file(const char *path) {
+static int open_file(const char *path, int web_root_fd) {
     struct open_how how = {
         .flags = O_RDONLY | O_NOFOLLOW,
         .mode = 0,
         .resolve = RESOLVE_IN_ROOT,
     };
 
-    int file_fd = openat2(GS.web_root_fd, path, &how, sizeof(struct open_how));
+    int file_fd = openat2(web_root_fd, path, &how, sizeof(struct open_how));
     if (file_fd == -1) LOG_DEBUG("Failed to open file: %s %s", path, strerror(errno));
 
     return file_fd;
@@ -66,9 +64,9 @@ void HttpConnection::prepare_file_response() {
     int file_fd;
     if (state.req.decode_path_view == "/") {
         state.req.decode_path_view = "index.html";
-        file_fd = open_file("index.html");
+        file_fd = open_file("index.html", m_web_root_fd);
     } else
-        file_fd = open_file(state.req.decoded_path);
+        file_fd = open_file(state.req.decoded_path, m_web_root_fd);
 
     state.res.set_file_fd(file_fd);
 
@@ -96,56 +94,100 @@ void HttpConnection::prepare_file_response() {
 }
 
 HttpConnErrorCode HttpConnection::handle_request() {
-    std::string_view view;
-    if (auto ret = reader.read_until_headers_done(view); ret != HttpReaderErrorCode::OK) {
-        if (ret != HttpReaderErrorCode::CONNECTION_CLOSED) {
-            LOG_DEBUG("Failed to read headers: %d", (int)ret);
+    while (true) {
+        switch (phase) {
+            case ConnectionPhase::READING_HEADERS:
+                {
+                    std::string_view view;
+                    if (auto ret = reader.read_until_headers_done(view); ret != HttpReaderErrorCode::OK) {
+                        if (ret == HttpReaderErrorCode::SOCK_NOT_READY) return HttpConnErrorCode::OK;
+
+                        if (ret != HttpReaderErrorCode::CONNECTION_CLOSED) {
+                            LOG_DEBUG("Failed to read headers: %d", (int)ret);
+                        }
+
+                        if (ret == HttpReaderErrorCode::HEADER_SIZE_TOO_LARGE) {
+                            state.res.status_code = map_reader_error(ret);
+                            state.conn_status = ConnectionStatus::CLOSE;
+                            phase = ConnectionPhase::PREPARING_RESPONSE;
+                            break;
+                        }
+
+                        return HttpConnErrorCode::CONNECTION_CLOSED;
+                    }
+
+                    // Remember that after parsing, anything in the read buffer should be free to override.
+                    HttpParser parser(view);
+                    HttpParserErrorCode parse_err;
+                    parse_err = parser.parse_request_line(state);
+
+                    if (parse_err == HttpParserErrorCode::OK) {
+                        parse_err = parser.parse_headers(state);
+                    }
+
+                    if (parse_err != HttpParserErrorCode::OK) {
+                        LOG_DEBUG("Failed to parse request: %d", (int)parse_err);
+                        state.res.status_code = map_parser_error(parse_err);
+                        state.conn_status = ConnectionStatus::CLOSE;
+                        phase = ConnectionPhase::PREPARING_RESPONSE;
+                    } else {
+                        phase = ConnectionPhase::CONSUMING_BODY;
+                    }
+
+                    break;
+                }
+            case ConnectionPhase::CONSUMING_BODY:
+                {
+                    if (auto ret = reader.consume_request_body(state); ret != HttpReaderErrorCode::OK) {
+                        if (ret == HttpReaderErrorCode::SOCK_NOT_READY) return HttpConnErrorCode::OK;
+
+                        LOG_DEBUG("Failed to consume request body: %d", (int)ret);
+                        return HttpConnErrorCode::CONNECTION_CLOSED;
+                    }
+                    phase = ConnectionPhase::PREPARING_RESPONSE;
+                    break;
+                }
+            case ConnectionPhase::PREPARING_RESPONSE:
+                {
+                    if (state.res.status_code == HttpStatusCode::OK) prepare_file_response();
+
+                    if (writer.write_response_headers(state) != HttpWriterErrorCode::OK)
+                        return HttpConnErrorCode::CONNECTION_CLOSED;
+
+                    phase = ConnectionPhase::SENDING_RESPONSE;
+                    break;
+                }
+            case ConnectionPhase::SENDING_RESPONSE:
+                {
+                    if (auto ret = writer.send_response(state); ret != HttpWriterErrorCode::OK) {
+                        if (ret == HttpWriterErrorCode::SOCK_NOT_READY) return HttpConnErrorCode::OK;
+                        return HttpConnErrorCode::CONNECTION_CLOSED;
+                    }
+
+                    if (state.conn_status == ConnectionStatus::CLOSE) return HttpConnErrorCode::CONNECTION_CLOSED;
+
+                    writer.reset(m_socket_fd);
+                    state.reset();
+                    phase = ConnectionPhase::READING_HEADERS;
+
+                    // If there were more than one request pipelined epoll_wait may not return again
+                    // So it's better to handle all requests in the buffer at once.
+                    if (reader.has_data()) continue;
+
+                    return HttpConnErrorCode::OK;
+                }
         }
-        if (ret == HttpReaderErrorCode::HEADER_SIZE_TOO_LARGE) {
-            state.res.status_code = map_reader_error(ret);
-            state.conn_status = ConnectionStatus::CLOSE;
-            writer.send_response(state);
-        }
-        return HttpConnErrorCode::CONNECTION_CLOSED;
     }
-
-    // Remember that after parsing, anything in the read buffer should be free to override.
-    HttpParser parser(view);
-    HttpParserErrorCode parse_err;
-    parse_err = parser.parse_request_line(state);
-
-    if (parse_err == HttpParserErrorCode::OK) {
-        parse_err = parser.parse_headers(state);
-    }
-
-    if (parse_err != HttpParserErrorCode::OK) {
-        LOG_DEBUG("Failed to parse request: %d", (int)parse_err);
-        state.res.status_code = map_parser_error(parse_err);
-        state.conn_status = ConnectionStatus::CLOSE;
-    } else {
-        if (auto ret = reader.consume_request_body(state); ret != HttpReaderErrorCode::OK) {
-            LOG_DEBUG("Failed to consume request body: %d", (int)ret);
-            return HttpConnErrorCode::CONNECTION_CLOSED;
-        }
-        prepare_file_response();
-    }
-
-    if (auto ret = writer.send_response(state); ret != HttpWriterErrorCode::OK)
-        return HttpConnErrorCode::CONNECTION_CLOSED;
-
-    if (state.conn_status == ConnectionStatus::CLOSE) return HttpConnErrorCode::CONNECTION_CLOSED;
-
-    writer.reset(m_socket_fd);
-    state.reset();
-    return HttpConnErrorCode::OK;
 }
 
 bool HttpConnection::operator==(const HttpConnection &other) const { return m_socket_fd == other.m_socket_fd; }
 bool HttpConnection::operator==(const int other) const { return m_socket_fd == other; }
 
-void HttpConnection::reset(int socket) {
+void HttpConnection::reset(int socket, int web_root_fd) {
+    assert(socket >= 0 && web_root_fd >= 0);
     if (m_socket_fd != -1) close(m_socket_fd);
     m_socket_fd = socket;
+    m_web_root_fd = web_root_fd;
     reader.reset(socket);
     writer.reset(socket);
     state.reset();
@@ -154,9 +196,12 @@ void HttpConnection::reset(int socket) {
 void HttpConnection::close_connection() {
     if (m_socket_fd != -1) close(m_socket_fd);
     m_socket_fd = -1;
+    m_web_root_fd = -1;
+    phase = ConnectionPhase::READING_HEADERS;
     state.reset();
 }
 
 HttpConnection::~HttpConnection() {
     if (m_socket_fd != -1) close(m_socket_fd);
+    // The connection doesn't own m_web_root_fd so it shouldn't close it.
 }

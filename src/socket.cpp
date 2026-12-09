@@ -32,13 +32,15 @@ uint16_t TcpSocket::get_port() {
     return 0;
 }
 
-bool TcpSocket::init(const char *ip_or_domain, const char *port) {
+bool TcpSocket::init(std::string_view ip_or_domain, std::string_view port) {
     struct addrinfo req{}, *p, *sock;
     req.ai_family = AF_UNSPEC;
     req.ai_socktype = SOCK_STREAM;
 
     int ret;
-    ret = getaddrinfo(ip_or_domain, port, &req, &sock);
+    // Input parameter to this function must be null terminated.
+    // Right now we use argv so we are sure of that.
+    ret = getaddrinfo(ip_or_domain.data(), port.data(), &req, &sock);
     if (ret) {
         std::cerr << "getaddrinfo() failed: ";
         if (ret == EAI_SYSTEM) {
@@ -88,8 +90,7 @@ int TcpSocket::accept_connection() {
     socklen_t len = sizeof(addr);
     int sock_fd = accept(m_sock_fd, (struct sockaddr *)&addr, &len);
     LOG_DEBUG("Accepted connection.");
-    if (sock_fd == -1)
-        std::cerr << "Unable to accept connection on port: " << m_port << " " << strerror(errno) << std::endl;
+    if (sock_fd == -1) LOG_DEBUG("Unable to accept connection on port: %d %s", m_port, strerror(errno));
     return sock_fd;
 }
 

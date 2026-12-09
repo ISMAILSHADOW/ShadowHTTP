@@ -2,6 +2,7 @@
 #include "log.h"
 #include <algorithm>
 #include <cassert>
+#include <cerrno>
 #include <cstddef>
 #include <cstring>
 #include <sys/socket.h>
@@ -41,8 +42,10 @@ HttpReaderErrorCode HttpReader::read_until_headers_done(std::string_view &view) 
     if (read_headers_section(view)) return HttpReaderErrorCode::OK;
 
     do {
-        ssize_t bytes = recv(m_socket_fd, m_buf + m_valid_bytes, READ_CHUNK_SIZE - (size_t)m_valid_bytes, 0);
+        ssize_t bytes = recv(m_socket_fd, m_buf + m_valid_bytes, READ_CHUNK_SIZE - (size_t)m_valid_bytes, MSG_DONTWAIT);
         if (bytes <= 0) {
+            if (bytes == -1 && errno == EAGAIN) return HttpReaderErrorCode::SOCK_NOT_READY;
+
             m_valid_bytes = 0;
             m_cursor = m_buf;
             if (bytes == -1) return HttpReaderErrorCode::RECV_FAILED;
@@ -59,8 +62,7 @@ HttpReaderErrorCode HttpReader::read_until_headers_done(std::string_view &view) 
             m_cursor = m_buf;
             return HttpReaderErrorCode::HEADER_SIZE_TOO_LARGE;
         }
-    } while (true); // TODO change the while loop to use epoll or similar mechanisms when you
-                    // learn that later
+    } while (true);
 
     return HttpReaderErrorCode::OK;
 }
@@ -73,21 +75,22 @@ HttpReaderErrorCode HttpReader::consume_request_body(HttpState &state) {
         return HttpReaderErrorCode::OK;
     }
 
-    ssize_t total = static_cast<ssize_t>((size_t)state.req.content_length - m_valid_bytes);
+    state.req.content_length -= m_valid_bytes;
+    m_valid_bytes = 0;
+    m_cursor = m_buf;
 
-    while (total > 0) {
-        ssize_t bytes = recv(m_socket_fd, m_buf, std::min(READ_CHUNK_SIZE, static_cast<size_t>(total)), 0);
+    while (state.req.content_length > 0) {
+        ssize_t bytes = recv(m_socket_fd, m_buf,
+                             std::min(READ_CHUNK_SIZE, static_cast<size_t>(state.req.content_length)), MSG_DONTWAIT);
         if (bytes <= 0) {
-            m_valid_bytes = 0;
-            m_cursor = m_buf;
+            if (bytes == -1 && errno == EAGAIN) return HttpReaderErrorCode::SOCK_NOT_READY;
+
             if (bytes == -1) return HttpReaderErrorCode::RECV_FAILED;
             return HttpReaderErrorCode::CONNECTION_CLOSED;
         }
 
-        total -= bytes;
+        state.req.content_length -= bytes;
     }
-    m_valid_bytes = 0;
-    m_cursor = m_buf;
     return HttpReaderErrorCode::OK;
 }
 

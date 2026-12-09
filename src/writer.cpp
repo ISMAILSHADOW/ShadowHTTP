@@ -10,37 +10,59 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+void HttpWriter::align_buffer() {
+    // Just being paranoid to catch bugs early.
+    assert(m_cursor >= m_buf && m_cursor <= m_buf + READ_CHUNK_SIZE);
+    assert(m_cursor + m_valid_bytes <= m_buf + READ_CHUNK_SIZE);
+
+    if (m_cursor != m_buf) {
+        memmove(m_buf, m_cursor, m_valid_bytes);
+        m_cursor = m_buf;
+    }
+}
+
 HttpWriterErrorCode HttpWriter::flush_buffer() {
-    ssize_t total_sent = 0;
-    while (total_sent < m_bytes_in_buf) {
-        ssize_t bytes_sent =
-            send(m_socket_fd, m_buf + total_sent, static_cast<size_t>(m_bytes_in_buf - total_sent), MSG_NOSIGNAL);
+    size_t total_sent = 0;
+    while (total_sent < m_valid_bytes) {
+        size_t remaining = m_valid_bytes - total_sent;
+        ssize_t bytes_sent = send(m_socket_fd, m_buf + total_sent, remaining, MSG_NOSIGNAL | MSG_DONTWAIT);
         if (bytes_sent == -1) {
+            if (errno == EAGAIN) {
+                m_valid_bytes -= total_sent;
+                m_cursor += total_sent;
+                align_buffer();
+                return HttpWriterErrorCode::SOCK_NOT_READY;
+            }
             LOG_DEBUG("Failed to send() file: %s", strerror(errno));
-            m_bytes_in_buf = 0;
+            m_valid_bytes = 0;
+            m_cursor = m_buf;
             return HttpWriterErrorCode::FILE_SEND_FAILED;
         }
 
-        total_sent += bytes_sent;
+        total_sent += static_cast<size_t>(bytes_sent);
     }
-    m_bytes_in_buf = 0;
+    m_valid_bytes = 0;
+    m_cursor = m_buf;
     return HttpWriterErrorCode::OK;
 }
 
 HttpWriterErrorCode HttpWriter::send_file(int file_fd) {
-    bool reading_from_file = true;
-    while (reading_from_file) {
+    while (true) {
+        if (m_valid_bytes == WRITE_CHUNK_SIZE) {
+            if (auto ret = flush_buffer(); ret != HttpWriterErrorCode::OK) return ret;
+        }
+
         ssize_t bytes_read =
-            read(file_fd, m_buf + m_bytes_in_buf, WRITE_CHUNK_SIZE - static_cast<size_t>(m_bytes_in_buf));
+            read(file_fd, m_buf + m_valid_bytes, WRITE_CHUNK_SIZE - static_cast<size_t>(m_valid_bytes));
         if (bytes_read == -1) {
             LOG_DEBUG("Failed to read() from file: %s", strerror(errno));
-            m_bytes_in_buf = 0;
+            m_valid_bytes = 0;
             return HttpWriterErrorCode::FILE_READ_FAILED;
         } else if (bytes_read == 0) {
-            if (m_bytes_in_buf > 0) return flush_buffer();
+            if (m_valid_bytes > 0) return flush_buffer();
             break;
         }
-        m_bytes_in_buf += bytes_read;
+        m_valid_bytes += static_cast<size_t>(bytes_read);
 
         if (auto ret = flush_buffer(); ret != HttpWriterErrorCode::OK) return ret;
     }
@@ -48,59 +70,46 @@ HttpWriterErrorCode HttpWriter::send_file(int file_fd) {
 }
 
 HttpWriterErrorCode HttpWriter::write(std::string_view sv) {
-    if (static_cast<size_t>(m_bytes_in_buf) + sv.size() > WRITE_CHUNK_SIZE) return HttpWriterErrorCode::WRITE_FAILED;
+    if (static_cast<size_t>(m_valid_bytes) + sv.size() > WRITE_CHUNK_SIZE) return HttpWriterErrorCode::WRITE_FAILED;
 
-    memcpy(m_buf + m_bytes_in_buf, sv.data(), sv.size());
-    m_bytes_in_buf += sv.size();
+    memcpy(m_buf + m_valid_bytes, sv.data(), sv.size());
+    m_valid_bytes += sv.size();
     return HttpWriterErrorCode::OK;
 }
 
-// HttpWriterErrorCode HttpWriter::write(int x) {
-//     auto [ptr, ec] = std::to_chars(m_buf + m_bytes_in_buf, m_buf + WRITE_CHUNK_SIZE, x, 10);
-//     if (ec != std::errc{}) return HttpWriterErrorCode::WRITE_FAILED;
-//     m_bytes_in_buf += (ptr - (m_buf + m_bytes_in_buf));
-//     return HttpWriterErrorCode::OK;
-// }
-
-// HttpWriterErrorCode HttpWriter::write(char c) {
-//     if (m_bytes_in_buf + 1 > static_cast<ssize_t>(WRITE_CHUNK_SIZE)) return HttpWriterErrorCode::WRITE_FAILED;
-//     m_buf[m_bytes_in_buf++] = c;
-//     return HttpWriterErrorCode::OK;
-// }
-
 HttpWriterErrorCode HttpWriter::write_header(std::string_view key, std::string_view value) {
     // The plus 6 is 2 for ": " and 4 for the "\r\n\r\n" at the end of the response.
-    if (static_cast<size_t>(m_bytes_in_buf) + key.size() + 2 + value.size() + 4 > WRITE_CHUNK_SIZE)
+    if (static_cast<size_t>(m_valid_bytes) + key.size() + 2 + value.size() + 4 > WRITE_CHUNK_SIZE)
         return HttpWriterErrorCode::WRITE_FAILED;
 
-    memcpy(m_buf + m_bytes_in_buf, key.data(), key.size());
-    m_bytes_in_buf += key.size();
-    m_buf[m_bytes_in_buf++] = ':';
-    m_buf[m_bytes_in_buf++] = ' ';
-    memcpy(m_buf + m_bytes_in_buf, value.data(), value.size());
-    m_bytes_in_buf += value.size();
+    memcpy(m_buf + m_valid_bytes, key.data(), key.size());
+    m_valid_bytes += key.size();
+    m_buf[m_valid_bytes++] = ':';
+    m_buf[m_valid_bytes++] = ' ';
+    memcpy(m_buf + m_valid_bytes, value.data(), value.size());
+    m_valid_bytes += value.size();
 
-    m_buf[m_bytes_in_buf++] = '\r';
-    m_buf[m_bytes_in_buf++] = '\n';
+    m_buf[m_valid_bytes++] = '\r';
+    m_buf[m_valid_bytes++] = '\n';
 
     return HttpWriterErrorCode::OK;
 }
 
 HttpWriterErrorCode HttpWriter::write_header(std::string_view key, ssize_t value) {
-    if (static_cast<size_t>(m_bytes_in_buf) + key.size() + 2 + MAXIMUM_INT_DIGITS + 4 > WRITE_CHUNK_SIZE)
+    if (static_cast<size_t>(m_valid_bytes) + key.size() + 2 + MAXIMUM_INT_DIGITS + 4 > WRITE_CHUNK_SIZE)
         return HttpWriterErrorCode::WRITE_FAILED;
 
-    memcpy(m_buf + m_bytes_in_buf, key.data(), key.size());
-    m_bytes_in_buf += key.size();
-    m_buf[m_bytes_in_buf++] = ':';
-    m_buf[m_bytes_in_buf++] = ' ';
+    memcpy(m_buf + m_valid_bytes, key.data(), key.size());
+    m_valid_bytes += key.size();
+    m_buf[m_valid_bytes++] = ':';
+    m_buf[m_valid_bytes++] = ' ';
 
-    auto [ptr, ec] = std::to_chars(m_buf + m_bytes_in_buf, m_buf + WRITE_CHUNK_SIZE, value, 10);
+    auto [ptr, ec] = std::to_chars(m_buf + m_valid_bytes, m_buf + WRITE_CHUNK_SIZE, value, 10);
     if (ec != std::errc{}) return HttpWriterErrorCode::WRITE_FAILED;
-    m_bytes_in_buf += (ptr - (m_buf + m_bytes_in_buf));
+    m_valid_bytes += static_cast<size_t>(ptr - (m_buf + m_valid_bytes));
 
-    m_buf[m_bytes_in_buf++] = '\r';
-    m_buf[m_bytes_in_buf++] = '\n';
+    m_buf[m_valid_bytes++] = '\r';
+    m_buf[m_valid_bytes++] = '\n';
 
     return HttpWriterErrorCode::OK;
 }
@@ -139,9 +148,6 @@ HttpWriterErrorCode HttpWriter::write_response_headers(HttpState &state) {
 }
 
 HttpWriterErrorCode HttpWriter::send_response(HttpState &state) {
-    HttpWriterErrorCode err;
-    if (err = write_response_headers(state); err != HttpWriterErrorCode::OK) return err;
-
     if (state.res.status_code == HttpStatusCode::OK && state.req.method.type != HttpMethodEnum::HEAD) {
         if (state.res.file_fd != -1) return send_file(state.res.file_fd);
     }
@@ -150,5 +156,6 @@ HttpWriterErrorCode HttpWriter::send_response(HttpState &state) {
 
 void HttpWriter::reset(int socket) {
     m_socket_fd = socket;
-    m_bytes_in_buf = 0;
+    m_valid_bytes = 0;
+    m_cursor = m_buf;
 }

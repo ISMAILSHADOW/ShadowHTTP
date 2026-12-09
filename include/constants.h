@@ -17,6 +17,12 @@ inline constexpr size_t MAX_HEADER_COUNT = 64;
 inline constexpr size_t READ_CHUNK_SIZE = KB(16);
 inline constexpr size_t WRITE_CHUNK_SIZE = KB(16);
 inline constexpr size_t MAX_REQUEST_BODY_SIZE = MB(10);
+inline constexpr size_t MAX_ACTIVE_CONNECTIONS = 100;
+
+inline constexpr size_t MAX_EVENTS_PER_EPOLL = 128;
+inline constexpr size_t EVENT_QUEUE_SIZE = 1000;
+inline constexpr size_t LISTENER_TAG = SIZE_MAX;
+inline constexpr int EPOLL_WAIT_TIMEOUT = -1;
 
 inline constexpr std::string_view HEADERS_SECTION_MARK = "\r\n\r\n";
 inline constexpr std::string_view WHITESPACE = " \t\r\n\v\f";
@@ -135,8 +141,3 @@ inline constexpr auto CONTENT_TYPES = std::to_array<ContentType>({
     {".json", "application/json"},
 
 });
-
-struct GlobalState {
-    std::string_view web_root = "";
-    int web_root_fd;
-} inline GS;

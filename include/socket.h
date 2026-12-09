@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <netdb.h>
+#include <string_view>
 
 // The class for the server's tcp socket.
 // It supports bind only not connect as for now it acts as a server only.
@@ -18,11 +19,13 @@ class TcpSocket {
     TcpSocket(TcpSocket &&other) = delete;
     TcpSocket &operator=(TcpSocket &&other) = delete;
 
-    bool init(const char *ip_or_domain = "127.0.0.1", const char *port = "0");
+    bool init(const std::string_view ip_or_domain = "127.0.0.1", const std::string_view port = "0");
 
     bool start();
 
     int accept_connection();
+
+    int get_sock_fd() const { return m_sock_fd; }
 
     ~TcpSocket();
 };

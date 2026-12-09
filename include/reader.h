@@ -11,6 +11,7 @@ enum class HttpReaderErrorCode : std::uint8_t {
     RECV_FAILED,
     HEADER_SIZE_TOO_LARGE,
     CONNECTION_CLOSED,
+    SOCK_NOT_READY,
 };
 
 class HttpReader {
@@ -35,6 +36,7 @@ class HttpReader {
 
     HttpReaderErrorCode read_until_headers_done(std::string_view &view);
     HttpReaderErrorCode consume_request_body(HttpState &state);
+    bool has_data() { return m_valid_bytes > 0; }
 
     ~HttpReader();
 };

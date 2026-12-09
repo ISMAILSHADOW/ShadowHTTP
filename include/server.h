@@ -1,0 +1,38 @@
+#pragma once
+
+#include "connection.h"
+#include "socket.h"
+#include <cstdint>
+#include <string_view>
+#include <sys/epoll.h>
+#include <unistd.h>
+
+class Server {
+    std::array<HttpConnection, MAX_ACTIVE_CONNECTIONS> connections;
+    std::string_view m_web_root = "";
+    TcpSocket m_listen_socket;
+    size_t m_conn_ptr = 0;
+    int m_web_root_fd = -1;
+    int m_epoll_fd = -1;
+    int m_active_connections = 0;
+
+    size_t get_next_free_conn();
+
+  public:
+    Server() = default;
+
+    Server(const Server &other) = delete;
+    Server(Server &&other) = delete;
+    Server &operator=(const Server &other) = delete;
+    Server &operator=(Server &&other) = delete;
+
+    bool init(int argc, char *argv[]);
+    void add_epoll_event(int fd, uint32_t events, size_t data);
+    void del_epoll_event(int fd);
+    bool main_event_loop();
+
+    ~Server() {
+        if (m_web_root_fd != -1) close(m_web_root_fd);
+        if (m_epoll_fd != -1) close(m_epoll_fd);
+    }
+};
