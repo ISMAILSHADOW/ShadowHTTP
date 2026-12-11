@@ -44,10 +44,15 @@ HttpReaderErrorCode HttpReader::read_until_headers_done(std::string_view &view) 
     do {
         ssize_t bytes = recv(m_socket_fd, m_buf + m_valid_bytes, READ_CHUNK_SIZE - (size_t)m_valid_bytes, MSG_DONTWAIT);
         if (bytes <= 0) {
-            if (bytes == -1 && (errno == EAGAIN || errno == EINTR)) return HttpReaderErrorCode::SOCK_NOT_READY;
+            // Those errors are recoverable thus leaving m_valid_bytes and m_cursor unchanged is essential.
+            if (bytes == -1) {
+                if (errno == EINTR) continue;
+                if (errno == EAGAIN) return HttpReaderErrorCode::SOCK_NOT_READY;
+            }
 
             m_valid_bytes = 0;
             m_cursor = m_buf;
+
             if (bytes == -1) return HttpReaderErrorCode::RECV_FAILED;
             return HttpReaderErrorCode::CONNECTION_CLOSED;
         }
@@ -83,7 +88,13 @@ HttpReaderErrorCode HttpReader::consume_request_body(HttpState &state) {
         ssize_t bytes = recv(m_socket_fd, m_buf,
                              std::min(READ_CHUNK_SIZE, static_cast<size_t>(state.req.content_length)), MSG_DONTWAIT);
         if (bytes <= 0) {
-            if (bytes == -1 && (errno == EAGAIN || errno == EINTR)) return HttpReaderErrorCode::SOCK_NOT_READY;
+            if (bytes == -1) {
+                if (errno == EINTR) continue;
+                if (errno == EAGAIN) return HttpReaderErrorCode::SOCK_NOT_READY;
+            }
+
+            m_valid_bytes = 0;
+            m_cursor = m_buf;
 
             if (bytes == -1) return HttpReaderErrorCode::RECV_FAILED;
             return HttpReaderErrorCode::CONNECTION_CLOSED;

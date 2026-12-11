@@ -27,7 +27,8 @@ HttpWriterErrorCode HttpWriter::flush_buffer() {
         size_t remaining = m_valid_bytes - total_sent;
         ssize_t bytes_sent = send(m_socket_fd, m_buf + total_sent, remaining, MSG_NOSIGNAL | MSG_DONTWAIT);
         if (bytes_sent == -1) {
-            if ((errno == EAGAIN || errno == EINTR)) {
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN) {
                 m_valid_bytes -= total_sent;
                 m_cursor += total_sent;
                 align_buffer();
@@ -55,6 +56,7 @@ HttpWriterErrorCode HttpWriter::send_file(int file_fd) {
         ssize_t bytes_read =
             read(file_fd, m_buf + m_valid_bytes, WRITE_CHUNK_SIZE - static_cast<size_t>(m_valid_bytes));
         if (bytes_read == -1) {
+            if (errno == EINTR) continue;
             LOG_DEBUG("Failed to read() from file: %s", strerror(errno));
             m_valid_bytes = 0;
             return HttpWriterErrorCode::FILE_READ_FAILED;
