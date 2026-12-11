@@ -52,7 +52,7 @@ bool TcpSocket::init(std::string_view ip_or_domain, std::string_view port) {
     }
 
     for (p = sock; p != NULL; p = p->ai_next) {
-        if ((m_sock_fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol)) != -1) {
+        if ((m_sock_fd = socket(p->ai_family, p->ai_socktype | SOCK_NONBLOCK, p->ai_protocol)) != -1) {
             int opt = 1;
             setsockopt(m_sock_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
             ret = bind(m_sock_fd, p->ai_addr, p->ai_addrlen);
@@ -88,9 +88,11 @@ bool TcpSocket::start() {
 int TcpSocket::accept_connection() {
     struct sockaddr_storage addr;
     socklen_t len = sizeof(addr);
-    int sock_fd = accept(m_sock_fd, (struct sockaddr *)&addr, &len);
-    LOG_DEBUG("Accepted connection.");
-    if (sock_fd == -1) LOG_DEBUG("Unable to accept connection on port: %d %s", m_port, strerror(errno));
+    int sock_fd = accept4(m_sock_fd, (struct sockaddr *)&addr, &len, SOCK_NONBLOCK);
+    if (sock_fd == -1)
+        LOG_DEBUG("Unable to accept connection on port: %d %s", m_port, strerror(errno));
+    else
+        LOG_DEBUG("Accepted connection.");
     return sock_fd;
 }
 

@@ -20,14 +20,15 @@ bool Server::init(int argc, char *argv[]) {
     }
 
     m_web_root = argv[1];
-    if (m_web_root_fd = open(m_web_root.data(), O_DIRECTORY | O_RDONLY); m_web_root_fd == -1) {
-        perror("Failed to open web root directory");
-        return false;
-    }
 
     if (argc >= 3) ip_or_domain = argv[2];
     if (argc == 4) port = argv[3];
     if (argc > 4) return false;
+
+    if (m_web_root_fd = open(m_web_root.data(), O_DIRECTORY | O_RDONLY); m_web_root_fd == -1) {
+        perror("Failed to open web root directory");
+        return false;
+    }
 
     if (!m_listen_socket.init(ip_or_domain, port)) return false;
     if (!m_listen_socket.start()) return false;
@@ -52,9 +53,19 @@ void Server::add_epoll_event(int fd, uint32_t events, size_t data) {
     }
 }
 
+void Server::rearm_epoll_event(int fd, uint32_t events, size_t data) {
+    struct epoll_event ev;
+    ev.data.u64 = data;
+    ev.events = events;
+    if (epoll_ctl(m_epoll_fd, EPOLL_CTL_MOD, fd, &ev) == -1) {
+        perror("Modifying epoll event failed. This shouldn't happen right? Abort!");
+        std::abort();
+    }
+}
+
 void Server::del_epoll_event(int fd) {
     if (epoll_ctl(m_epoll_fd, EPOLL_CTL_DEL, fd, NULL) == -1) {
-        perror("Adding epoll event failed. This shouldn't happen right? Abort!");
+        perror("Deleting epoll event failed. This shouldn't happen right? Abort!");
         std::abort();
     }
 }
@@ -69,6 +80,32 @@ size_t Server::get_next_free_conn() {
     return m_conn_ptr;
 }
 
+// Returns true if increment succeded, false if connections full.
+// Disables the listen socket if connections are full.
+bool Server::inc_conn_count() {
+    bool increment = !connection_pool_full();
+    if (increment) m_active_connections++;
+
+    if (connection_pool_full()) {
+        // Disabling the listen socket when connections are full
+        // prevents a busy loop of new connection events
+        rearm_epoll_event(m_listen_socket.get_sock_fd(), 0, LISTENER_TAG);
+        LOG_DEBUG("Connection pool is full. Can't accept more connections.");
+    }
+    return increment;
+}
+
+// Returns true if decremet succeded, false if connections empty.
+// Rearms the listen socket if connections was full.
+bool Server::dec_conn_count() {
+    if (connection_pool_full()) {
+        rearm_epoll_event(m_listen_socket.get_sock_fd(), EPOLLIN, LISTENER_TAG);
+    }
+    if (m_active_connections == 0) return false;
+    m_active_connections--;
+    return true;
+}
+
 bool Server::main_event_loop() {
     struct epoll_event events[MAX_EVENTS_PER_EPOLL];
 
@@ -76,6 +113,10 @@ bool Server::main_event_loop() {
         int num_events = epoll_wait(m_epoll_fd, events, MAX_EVENTS_PER_EPOLL, EPOLL_WAIT_TIMEOUT);
 
         if (num_events == -1) {
+            if (errno == EINTR) {
+                LOG_DEBUG("A signal interrupted epoll_wait()");
+                continue;
+            }
             perror("epoll_wait failed! This shouldn't happen. WTF did I do?");
             std::abort();
         } else if (num_events == 0) {
@@ -84,16 +125,14 @@ bool Server::main_event_loop() {
 
         for (int i = 0; i < num_events; i++) {
             if (events[i].data.u64 == LISTENER_TAG) {
-                if (m_active_connections == MAX_ACTIVE_CONNECTIONS) {
-                    LOG_DEBUG("Connection pool is full. Can't accept more connections.");
-                    continue;
-                }
+                if (!inc_conn_count()) continue;
 
                 if (auto sock = m_listen_socket.accept_connection(); sock != -1) {
                     size_t idx = get_next_free_conn();
                     connections[idx].reset(sock, m_web_root_fd);
-                    add_epoll_event(sock, EPOLLIN, idx);
-                    m_active_connections++;
+                    add_epoll_event(sock, EPOLLIN | EPOLLONESHOT, idx);
+                } else {
+                    dec_conn_count();
                 }
             } else {
                 assert(events[i].data.u64 < MAX_ACTIVE_CONNECTIONS);
@@ -102,7 +141,13 @@ bool Server::main_event_loop() {
                 if (ret == HttpConnErrorCode::CONNECTION_CLOSED) {
                     del_epoll_event(connections[idx].get_socket_fd());
                     connections[idx].close_connection();
-                    m_active_connections--;
+                    dec_conn_count();
+                } else if (ret == HttpConnErrorCode::OK) {
+                    if (connections[idx].get_phase() == ConnectionPhase::SENDING_RESPONSE) {
+                        rearm_epoll_event(connections[idx].get_socket_fd(), EPOLLOUT | EPOLLONESHOT, idx);
+                    } else {
+                        rearm_epoll_event(connections[idx].get_socket_fd(), EPOLLIN | EPOLLONESHOT, idx);
+                    }
                 }
             }
         }

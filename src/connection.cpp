@@ -62,44 +62,44 @@ static HttpStatusCode map_parser_error(HttpParserErrorCode err) {
 
 void HttpConnection::prepare_file_response() {
     int file_fd;
-    if (state.req.decode_path_view == "/") {
-        state.req.decode_path_view = "index.html";
+    if (m_state.req.decode_path_view == "/") {
+        m_state.req.decode_path_view = "index.html";
         file_fd = open_file("index.html", m_web_root_fd);
     } else
-        file_fd = open_file(state.req.decoded_path, m_web_root_fd);
+        file_fd = open_file(m_state.req.decoded_path, m_web_root_fd);
 
-    state.res.set_file_fd(file_fd);
+    m_state.res.set_file_fd(file_fd);
 
     if (file_fd == -1) {
-        state.res.status_code = HttpStatusCode::NOT_FOUND;
+        m_state.res.status_code = HttpStatusCode::NOT_FOUND;
         return;
     }
 
     struct stat stat;
     if (!get_file_stat(file_fd, stat)) {
-        state.res.status_code = HttpStatusCode::INTERNAL_SERVER_ERROR;
-        state.res.close_open_file();
+        m_state.res.status_code = HttpStatusCode::INTERNAL_SERVER_ERROR;
+        m_state.res.close_open_file();
         return;
     }
 
     if (!is_regular_file(stat)) {
-        state.res.status_code = HttpStatusCode::NOT_FOUND;
-        state.res.close_open_file();
+        m_state.res.status_code = HttpStatusCode::NOT_FOUND;
+        m_state.res.close_open_file();
         return;
     }
 
-    state.res.set_content_type(state.req.decode_path_view);
+    m_state.res.set_content_type(m_state.req.decode_path_view);
 
-    state.res.content_length = get_file_size(stat);
+    m_state.res.content_length = get_file_size(stat);
 }
 
 HttpConnErrorCode HttpConnection::handle_request() {
     while (true) {
-        switch (phase) {
+        switch (m_phase) {
             case ConnectionPhase::READING_HEADERS:
                 {
                     std::string_view view;
-                    if (auto ret = reader.read_until_headers_done(view); ret != HttpReaderErrorCode::OK) {
+                    if (auto ret = m_reader.read_until_headers_done(view); ret != HttpReaderErrorCode::OK) {
                         if (ret == HttpReaderErrorCode::SOCK_NOT_READY) return HttpConnErrorCode::OK;
 
                         if (ret != HttpReaderErrorCode::CONNECTION_CLOSED) {
@@ -107,9 +107,9 @@ HttpConnErrorCode HttpConnection::handle_request() {
                         }
 
                         if (ret == HttpReaderErrorCode::HEADER_SIZE_TOO_LARGE) {
-                            state.res.status_code = map_reader_error(ret);
-                            state.conn_status = ConnectionStatus::CLOSE;
-                            phase = ConnectionPhase::PREPARING_RESPONSE;
+                            m_state.res.status_code = map_reader_error(ret);
+                            m_state.conn_status = ConnectionStatus::CLOSE;
+                            m_phase = ConnectionPhase::PREPARING_RESPONSE;
                             break;
                         }
 
@@ -119,60 +119,60 @@ HttpConnErrorCode HttpConnection::handle_request() {
                     // Remember that after parsing, anything in the read buffer should be free to override.
                     HttpParser parser(view);
                     HttpParserErrorCode parse_err;
-                    parse_err = parser.parse_request_line(state);
+                    parse_err = parser.parse_request_line(m_state);
 
                     if (parse_err == HttpParserErrorCode::OK) {
-                        parse_err = parser.parse_headers(state);
+                        parse_err = parser.parse_headers(m_state);
                     }
 
                     if (parse_err != HttpParserErrorCode::OK) {
                         LOG_DEBUG("Failed to parse request: %d", (int)parse_err);
-                        state.res.status_code = map_parser_error(parse_err);
-                        state.conn_status = ConnectionStatus::CLOSE;
-                        phase = ConnectionPhase::PREPARING_RESPONSE;
+                        m_state.res.status_code = map_parser_error(parse_err);
+                        m_state.conn_status = ConnectionStatus::CLOSE;
+                        m_phase = ConnectionPhase::PREPARING_RESPONSE;
                     } else {
-                        phase = ConnectionPhase::CONSUMING_BODY;
+                        m_phase = ConnectionPhase::CONSUMING_BODY;
                     }
 
                     break;
                 }
             case ConnectionPhase::CONSUMING_BODY:
                 {
-                    if (auto ret = reader.consume_request_body(state); ret != HttpReaderErrorCode::OK) {
+                    if (auto ret = m_reader.consume_request_body(m_state); ret != HttpReaderErrorCode::OK) {
                         if (ret == HttpReaderErrorCode::SOCK_NOT_READY) return HttpConnErrorCode::OK;
 
                         LOG_DEBUG("Failed to consume request body: %d", (int)ret);
                         return HttpConnErrorCode::CONNECTION_CLOSED;
                     }
-                    phase = ConnectionPhase::PREPARING_RESPONSE;
+                    m_phase = ConnectionPhase::PREPARING_RESPONSE;
                     break;
                 }
             case ConnectionPhase::PREPARING_RESPONSE:
                 {
-                    if (state.res.status_code == HttpStatusCode::OK) prepare_file_response();
+                    if (m_state.res.status_code == HttpStatusCode::OK) prepare_file_response();
 
-                    if (writer.write_response_headers(state) != HttpWriterErrorCode::OK)
+                    if (m_writer.write_response_headers(m_state) != HttpWriterErrorCode::OK)
                         return HttpConnErrorCode::CONNECTION_CLOSED;
 
-                    phase = ConnectionPhase::SENDING_RESPONSE;
+                    m_phase = ConnectionPhase::SENDING_RESPONSE;
                     break;
                 }
             case ConnectionPhase::SENDING_RESPONSE:
                 {
-                    if (auto ret = writer.send_response(state); ret != HttpWriterErrorCode::OK) {
+                    if (auto ret = m_writer.send_response(m_state); ret != HttpWriterErrorCode::OK) {
                         if (ret == HttpWriterErrorCode::SOCK_NOT_READY) return HttpConnErrorCode::OK;
                         return HttpConnErrorCode::CONNECTION_CLOSED;
                     }
 
-                    if (state.conn_status == ConnectionStatus::CLOSE) return HttpConnErrorCode::CONNECTION_CLOSED;
+                    if (m_state.conn_status == ConnectionStatus::CLOSE) return HttpConnErrorCode::CONNECTION_CLOSED;
 
-                    writer.reset(m_socket_fd);
-                    state.reset();
-                    phase = ConnectionPhase::READING_HEADERS;
+                    m_writer.reset(m_socket_fd);
+                    m_state.reset();
+                    m_phase = ConnectionPhase::READING_HEADERS;
 
                     // If there were more than one request pipelined epoll_wait may not return again
                     // So it's better to handle all requests in the buffer at once.
-                    if (reader.has_data()) continue;
+                    if (m_reader.has_data()) continue;
 
                     return HttpConnErrorCode::OK;
                 }
@@ -188,17 +188,18 @@ void HttpConnection::reset(int socket, int web_root_fd) {
     if (m_socket_fd != -1) close(m_socket_fd);
     m_socket_fd = socket;
     m_web_root_fd = web_root_fd;
-    reader.reset(socket);
-    writer.reset(socket);
-    state.reset();
+    m_phase = ConnectionPhase::READING_HEADERS;
+    m_reader.reset(socket);
+    m_writer.reset(socket);
+    m_state.reset();
 }
 
 void HttpConnection::close_connection() {
     if (m_socket_fd != -1) close(m_socket_fd);
     m_socket_fd = -1;
     m_web_root_fd = -1;
-    phase = ConnectionPhase::READING_HEADERS;
-    state.reset();
+    m_phase = ConnectionPhase::READING_HEADERS;
+    m_state.reset();
 }
 
 HttpConnection::~HttpConnection() {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "connection.h"
+#include "constants.h"
 #include "socket.h"
 #include <cstdint>
 #include <string_view>
@@ -17,6 +18,8 @@ class Server {
     int m_active_connections = 0;
 
     size_t get_next_free_conn();
+    bool inc_conn_count();
+    bool dec_conn_count();
 
   public:
     Server() = default;
@@ -29,7 +32,9 @@ class Server {
     bool init(int argc, char *argv[]);
     void add_epoll_event(int fd, uint32_t events, size_t data);
     void del_epoll_event(int fd);
+    void rearm_epoll_event(int fd, uint32_t events, size_t data);
     bool main_event_loop();
+    bool connection_pool_full() const { return m_active_connections == MAX_ACTIVE_CONNECTIONS; }
 
     ~Server() {
         if (m_web_root_fd != -1) close(m_web_root_fd);

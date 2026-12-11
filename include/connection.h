@@ -7,7 +7,6 @@
 
 enum class HttpConnErrorCode : std::uint8_t {
     OK,
-    ERROR_BUT_KEEP_ALIVE,
     CONNECTION_CLOSED,
 };
 
@@ -19,12 +18,12 @@ enum class ConnectionPhase : std::uint8_t {
 };
 
 class HttpConnection {
-    HttpReader reader;
-    HttpWriter writer;
-    HttpState state;
+    HttpReader m_reader;
+    HttpWriter m_writer;
+    HttpState m_state;
     int m_socket_fd = -1;
     int m_web_root_fd = -1;
-    ConnectionPhase phase = ConnectionPhase::READING_HEADERS;
+    ConnectionPhase m_phase = ConnectionPhase::READING_HEADERS;
 
   public:
     HttpConnection() = default;
@@ -39,6 +38,7 @@ class HttpConnection {
     void prepare_file_response();
     void reset(int socket, int web_root_fd);
     int get_socket_fd() const { return m_socket_fd; }
+    ConnectionPhase get_phase() const { return m_phase; }
     bool active() const { return m_socket_fd != -1; }
 
     bool operator==(const HttpConnection &other) const;

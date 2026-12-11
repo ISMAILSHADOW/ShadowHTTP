@@ -12,8 +12,8 @@
 
 void HttpWriter::align_buffer() {
     // Just being paranoid to catch bugs early.
-    assert(m_cursor >= m_buf && m_cursor <= m_buf + READ_CHUNK_SIZE);
-    assert(m_cursor + m_valid_bytes <= m_buf + READ_CHUNK_SIZE);
+    assert(m_cursor >= m_buf && m_cursor <= m_buf + WRITE_CHUNK_SIZE);
+    assert(m_cursor + m_valid_bytes <= m_buf + WRITE_CHUNK_SIZE);
 
     if (m_cursor != m_buf) {
         memmove(m_buf, m_cursor, m_valid_bytes);
@@ -27,7 +27,7 @@ HttpWriterErrorCode HttpWriter::flush_buffer() {
         size_t remaining = m_valid_bytes - total_sent;
         ssize_t bytes_sent = send(m_socket_fd, m_buf + total_sent, remaining, MSG_NOSIGNAL | MSG_DONTWAIT);
         if (bytes_sent == -1) {
-            if (errno == EAGAIN) {
+            if ((errno == EAGAIN || errno == EINTR)) {
                 m_valid_bytes -= total_sent;
                 m_cursor += total_sent;
                 align_buffer();
