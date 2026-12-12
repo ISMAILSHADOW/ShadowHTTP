@@ -5,6 +5,7 @@
 #include <cstring>
 #include <iostream>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -89,10 +90,16 @@ int TcpSocket::accept_connection() {
     struct sockaddr_storage addr;
     socklen_t len = sizeof(addr);
     int sock_fd = accept4(m_sock_fd, (struct sockaddr *)&addr, &len, SOCK_NONBLOCK);
-    if (sock_fd == -1)
-        LOG_DEBUG("Unable to accept connection on port: %d %s", m_port, strerror(errno));
-    else
-        LOG_DEBUG("Accepted connection.");
+    if (sock_fd == -1) {
+        if (errno != EAGAIN) LOG_DEBUG("Unable to accept connection on port: %d %s", m_port, strerror(errno));
+        return -1;
+    }
+
+    int opt = 1;
+    // Disabling Nagle's algorithm.
+    if (setsockopt(sock_fd, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(opt)) == -1)
+        LOG_DEBUG("Failed to set TCP_NODELAY on fd %d: %s", sock_fd, strerror(errno));
+
     return sock_fd;
 }
 

@@ -125,14 +125,13 @@ bool Server::main_event_loop() {
 
         for (int i = 0; i < num_events; i++) {
             if (events[i].data.u64 == LISTENER_TAG) {
-                if (!inc_conn_count()) continue;
-
-                if (auto sock = m_listen_socket.accept_connection(); sock != -1) {
+                while (!connection_pool_full()) {
+                    int sock = m_listen_socket.accept_connection();
+                    if (sock == -1) break;
+                    inc_conn_count();
                     size_t idx = get_next_free_conn();
                     connections[idx].reset(sock, m_web_root_fd);
                     add_epoll_event(sock, EPOLLIN | EPOLLONESHOT, idx);
-                } else {
-                    dec_conn_count();
                 }
             } else {
                 assert(events[i].data.u64 < MAX_ACTIVE_CONNECTIONS);
