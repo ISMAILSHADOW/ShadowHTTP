@@ -80,7 +80,7 @@ HttpReaderErrorCode HttpReader::consume_request_body(HttpState &state) {
         return HttpReaderErrorCode::OK;
     }
 
-    state.req.content_length -= m_valid_bytes;
+    state.req.content_length -= static_cast<ssize_t>(m_valid_bytes);
     m_valid_bytes = 0;
     m_cursor = m_buf;
 

@@ -6,7 +6,7 @@
 #include <boost/url/decode_view.hpp>
 #include <boost/url/grammar/alnum_chars.hpp>
 #include <boost/url/grammar/ci_string.hpp>
-#include <boost/url/grammar/detail/charset.hpp>
+#include <boost/url/grammar/charset.hpp>
 #include <boost/url/grammar/lut_chars.hpp>
 #include <boost/url/grammar/string_token.hpp>
 #include <boost/url/pct_string_view.hpp>
@@ -169,11 +169,12 @@ HttpParserErrorCode HttpParser::parse_headers(HttpState &state) {
             value = value.substr(val_start, val_end - val_start + 1);
         }
 
-        if (header_key_charset.find_if_not(key.data(), key.data() + key.size()) != key.end()) {
+        if (grammar::find_if_not(key.data(), key.data() + key.size(), header_key_charset) != key.data() + key.size()) {
             LOG_DEBUG("Invalid character used in header key: %.*s", (int)key.size(), key.data());
             return HttpParserErrorCode::BAD_REQUEST;
         }
-        if (header_value_charset.find_if_not(value.data(), value.data() + value.size()) != value.end()) {
+        if (grammar::find_if_not(value.data(), value.data() + value.size(), header_value_charset) !=
+            value.data() + value.size()) {
             LOG_DEBUG("Invalid character used in header value: %.*s", (int)value.size(), value.data());
             return HttpParserErrorCode::BAD_REQUEST;
         }

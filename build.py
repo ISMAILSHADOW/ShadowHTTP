@@ -1,10 +1,12 @@
 import argparse
+import shutil
 import subprocess
+import sys
 from enum import Enum
 from pathlib import Path
 from typing import LiteralString
 
-COMPILER="clang++"
+COMPILER = ""
 STD="-std=c++20"
 INC="-I./include -isystem ./include/lib"
 WARNINGS="-Wall -Wextra -Wconversion -Wsign-conversion -Wpedantic -Werror -fno-exceptions"
@@ -224,19 +226,41 @@ def cleanup():
     write_build_flags(LINK_FLAGS_FILENAME, LINK_FLAGS)
 
 
+def resolve_compiler(requested: str | None) -> str:
+    if requested:
+        if shutil.which(requested) is None:
+            print(f"Requested compiler '{requested}' not found in PATH.", file=sys.stderr)
+            sys.exit(1)
+        return requested
+
+    for candidate in ("clang++", "g++"):
+        if shutil.which(candidate) is not None:
+            return candidate
+
+    print("No supported C++ compiler found in PATH (tried clang++, g++).", file=sys.stderr)
+    sys.exit(1)
+
+
 def main():
-    global MODE, BUILD_FOLDER
+    global MODE, BUILD_FOLDER, COMPILER
     parser = argparse.ArgumentParser()
     parser.add_argument("build_mode", 
                         help="Build mode: debug (d) or release (r). Defaults to release.",
                         choices=["debug", "release", "d", "r"], 
                         default="r", nargs="?")
+    parser.add_argument(
+        "-c",
+        "--compiler",
+        help="C++ compiler to use (defaults to clang++, then g++).",
+        default=None,
+    )
     args = parser.parse_args()
 
+    COMPILER = resolve_compiler(args.compiler)
     if args.build_mode:
         MODE = BuildMode.DEBUG if args.build_mode == "debug" or args.build_mode == "d" else BuildMode.RELEASE
 
-    print(f"Building in {"debug" if is_debug_mode() else "release"} mode...")
+    print(f"Building in {"debug" if is_debug_mode() else "release"} mode with {COMPILER}...")
 
     create_main_build_directories()
     set_build_flags()
@@ -244,7 +268,7 @@ def main():
     link_object_files()
     cleanup()
 
-    print(f"Done! Project built in {"debug" if is_debug_mode() else "release"} mode.")
+    print(f"Done! Project built in {"debug" if is_debug_mode() else "release"} mode with {COMPILER}.")
 
 if __name__ == "__main__":
     main()

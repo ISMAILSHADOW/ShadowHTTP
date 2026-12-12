@@ -17,7 +17,14 @@ The core focus of this server is performance and low memory footprint achieved b
 - Add a multithreaded worker pool and task queue to decouple connection handling from request processing.
 
 ## Building and Running
-Compiled with `clang++` (`-std=c++20`, `-Wall`, `-Wextra`, `-Wconversion`, `-Wsign-conversion`, `-Wpedantic`, `-Werror`, `-fno-exceptions`). Supports `release` (`-O3 -flto -DNDEBUG`, default) and `debug` (`-g -O0`) builds on Linux (requires Python 3.12+).
+
+### Requirements
+- Linux kernel `>= 5.6` (required for `openat2`)
+- `glibc >= 2.43` (required for `<fcntl.h>`'s `openat2()` wrapper declaration)
+- C++20 compiler (`clang++` or `g++`; `build.py` checks `clang++` first, then falls back to `g++`)
+- Python `3.12+` (used by `build.py`)
+
+Compiled with `clang++` or `g++` (`-std=c++20`, `-Wall`, `-Wextra`, `-Wconversion`, `-Wsign-conversion`, `-Wpedantic`, `-Werror`, `-fno-exceptions`). Supports `release` (`-O3 -flto -DNDEBUG`, default) and `debug` (`-g -O0`) builds.
 
 ```bash
 # Clone the repository
@@ -26,6 +33,9 @@ cd ShadowHTTP
 
 # Build the server (defaults to 'release'; pass 'debug' or 'd' for debug mode)
 python3 build.py release
+
+# Optionally select a specific compiler (-c / --compiler)
+python3 build.py debug --compiler g++
 
 # Run the server (or ./build/bin/debug for debug builds; listens on 127.0.0.1:8080)
 ./build/bin/release /<path-to-web-root-directory>/
