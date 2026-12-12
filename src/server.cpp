@@ -40,6 +40,7 @@ bool Server::init(int argc, char *argv[]) {
 
     add_epoll_event(m_listen_socket.get_sock_fd(), EPOLLIN, LISTENER_TAG);
 
+    connections = std::make_unique<HttpConnection[]>(MAX_ACTIVE_CONNECTIONS);
     return true;
 }
 

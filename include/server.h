@@ -4,12 +4,14 @@
 #include "constants.h"
 #include "socket.h"
 #include <cstdint>
+#include <memory>
 #include <string_view>
 #include <sys/epoll.h>
 #include <unistd.h>
 
 class Server {
-    std::array<HttpConnection, MAX_ACTIVE_CONNECTIONS> connections;
+    // HttpConnection *connections;
+    std::unique_ptr<HttpConnection[]> connections;
     std::string_view m_web_root = "";
     TcpSocket m_listen_socket;
     size_t m_conn_ptr = 0;
