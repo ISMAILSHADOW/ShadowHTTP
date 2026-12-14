@@ -2,12 +2,16 @@
 #include "connection.h"
 #include "constants.h"
 #include "log.h"
+#include <algorithm>
+#include <bits/chrono.h>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <fcntl.h>
 #include <iostream>
 #include <sys/epoll.h>
+#include <unistd.h>
 
 bool Server::init(int argc, char *argv[]) {
     std::string_view ip_or_domain = "127.0.0.1";
@@ -41,6 +45,8 @@ bool Server::init(int argc, char *argv[]) {
     add_epoll_event(m_listen_socket.get_sock_fd(), EPOLLIN, LISTENER_TAG);
 
     connections = std::make_unique<HttpConnection[]>(MAX_ACTIVE_CONNECTIONS);
+    last_sweep = std::chrono::steady_clock::now();
+
     return true;
 }
 
@@ -107,11 +113,35 @@ bool Server::dec_conn_count() {
     return true;
 }
 
+void Server::clear_idle_connections() {
+    auto now = std::chrono::steady_clock::now();
+    auto since_last_sweep = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_sweep);
+
+    if (since_last_sweep < SWEEP_INTERVAL) return;
+
+    last_sweep = now;
+
+    for (size_t i = 0; i < MAX_ACTIVE_CONNECTIONS; i++) {
+        if (now > connections[i].get_timeout() && connections[i].active()) {
+            del_epoll_event(connections[i].get_socket_fd());
+            connections[i].close_connection();
+            dec_conn_count();
+        }
+    }
+}
+
+// Returns the time in milliseconds to next sweep, 0 if it's past due.
+int Server::until_next_sweep() {
+    auto now = std::chrono::steady_clock::now();
+    auto result = std::chrono::duration_cast<std::chrono::milliseconds>((last_sweep + SWEEP_INTERVAL) - now);
+    return std::max(static_cast<int>(result.count()), 0);
+}
+
 bool Server::main_event_loop() {
     struct epoll_event events[MAX_EVENTS_PER_EPOLL];
 
     while (true) {
-        int num_events = epoll_wait(m_epoll_fd, events, MAX_EVENTS_PER_EPOLL, EPOLL_WAIT_TIMEOUT);
+        int num_events = epoll_wait(m_epoll_fd, events, MAX_EVENTS_PER_EPOLL, until_next_sweep());
 
         if (num_events == -1) {
             if (errno == EINTR) {
@@ -120,8 +150,6 @@ bool Server::main_event_loop() {
             }
             perror("epoll_wait failed! This shouldn't happen. WTF did I do?");
             std::abort();
-        } else if (num_events == 0) {
-            continue;
         }
 
         for (int i = 0; i < num_events; i++) {
@@ -135,14 +163,16 @@ bool Server::main_event_loop() {
                     add_epoll_event(sock, EPOLLIN | EPOLLONESHOT, idx);
                 }
             } else {
-                assert(events[i].data.u64 < MAX_ACTIVE_CONNECTIONS);
                 size_t idx = events[i].data.u64;
+                assert(idx < MAX_ACTIVE_CONNECTIONS);
+                assert(connections[idx].active());
                 auto ret = connections[idx].handle_request();
                 if (ret == HttpConnErrorCode::CONNECTION_CLOSED) {
                     del_epoll_event(connections[idx].get_socket_fd());
                     connections[idx].close_connection();
                     dec_conn_count();
                 } else if (ret == HttpConnErrorCode::OK) {
+                    connections[idx].update_timeout();
                     if (connections[idx].get_phase() == ConnectionPhase::SENDING_RESPONSE) {
                         rearm_epoll_event(connections[idx].get_socket_fd(), EPOLLOUT | EPOLLONESHOT, idx);
                     } else {
@@ -151,6 +181,8 @@ bool Server::main_event_loop() {
                 }
             }
         }
+
+        clear_idle_connections();
     }
 
     return true;

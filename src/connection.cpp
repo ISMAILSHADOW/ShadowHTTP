@@ -5,6 +5,7 @@
 #include "reader.h"
 #include "state.h"
 #include "writer.h"
+#include <chrono>
 #include <fcntl.h>
 #include <linux/openat2.h>
 #include <string_view>
@@ -183,6 +184,8 @@ HttpConnErrorCode HttpConnection::handle_request() {
 bool HttpConnection::operator==(const HttpConnection &other) const { return m_socket_fd == other.m_socket_fd; }
 bool HttpConnection::operator==(const int other) const { return m_socket_fd == other; }
 
+void HttpConnection::update_timeout() { m_timeout = std::chrono::steady_clock::now() + IDLE_TIMEOUT; }
+
 void HttpConnection::reset(int socket, int web_root_fd) {
     assert(socket >= 0 && web_root_fd >= 0);
     if (m_socket_fd != -1) close(m_socket_fd);
@@ -192,6 +195,7 @@ void HttpConnection::reset(int socket, int web_root_fd) {
     m_reader.reset(socket);
     m_writer.reset(socket);
     m_state.reset();
+    update_timeout();
 }
 
 void HttpConnection::close_connection() {

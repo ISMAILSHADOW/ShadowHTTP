@@ -3,6 +3,7 @@
 #include "connection.h"
 #include "constants.h"
 #include "socket.h"
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -10,10 +11,10 @@
 #include <unistd.h>
 
 class Server {
-    // HttpConnection *connections;
     std::unique_ptr<HttpConnection[]> connections;
     std::string_view m_web_root = "";
     TcpSocket m_listen_socket;
+    std::chrono::time_point<std::chrono::steady_clock> last_sweep;
     size_t m_conn_ptr = 0;
     int m_web_root_fd = -1;
     int m_epoll_fd = -1;
@@ -22,6 +23,8 @@ class Server {
     size_t get_next_free_conn();
     bool inc_conn_count();
     bool dec_conn_count();
+    void clear_idle_connections();
+    int until_next_sweep();
 
   public:
     Server() = default;

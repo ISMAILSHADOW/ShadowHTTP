@@ -3,6 +3,7 @@
 #include "reader.h"
 #include "state.h"
 #include "writer.h"
+#include <chrono>
 #include <cstdint>
 
 enum class HttpConnErrorCode : std::uint8_t {
@@ -23,6 +24,7 @@ class HttpConnection {
     HttpState m_state;
     int m_socket_fd = -1;
     int m_web_root_fd = -1;
+    std::chrono::time_point<std::chrono::steady_clock> m_timeout;
     ConnectionPhase m_phase = ConnectionPhase::READING_HEADERS;
 
   public:
@@ -39,6 +41,8 @@ class HttpConnection {
     void reset(int socket, int web_root_fd);
     int get_socket_fd() const { return m_socket_fd; }
     ConnectionPhase get_phase() const { return m_phase; }
+    std::chrono::time_point<std::chrono::steady_clock> get_timeout() const { return m_timeout; }
+    void update_timeout();
     bool active() const { return m_socket_fd != -1; }
 
     bool operator==(const HttpConnection &other) const;

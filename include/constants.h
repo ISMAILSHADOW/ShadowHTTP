@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <ratio>
 #include <string_view>
 
 inline constexpr size_t KB(size_t x) { return x * 1024; }
@@ -29,6 +31,10 @@ inline constexpr std::string_view WHITESPACE = " \t\r\n\v\f";
 inline constexpr size_t NO_POSITION = std::string_view::npos;
 
 inline constexpr int MAXIMUM_INT_DIGITS = 20;
+
+// The number of seconds between each connection timeout sweep.
+inline constexpr auto SWEEP_INTERVAL = std::chrono::milliseconds(500);
+inline constexpr auto IDLE_TIMEOUT = std::chrono::milliseconds(5000);
 
 enum class HttpMethodEnum : std::uint8_t { GET, HEAD, CONNECT, POST, PUT, PATCH, DELETE, OPTIONS, NONE };
 struct HttpMethod {
