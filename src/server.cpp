@@ -3,10 +3,11 @@
 #include "constants.h"
 #include "log.h"
 #include <algorithm>
-#include <bits/chrono.h>
 #include <cassert>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
 #include <iostream>

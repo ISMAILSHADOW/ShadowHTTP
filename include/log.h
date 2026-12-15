@@ -12,6 +12,7 @@
 #define LOG_DEBUG(fmt, ...) ((void)0)
 #endif
 
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <source_location>

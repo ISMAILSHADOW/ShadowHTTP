@@ -5,7 +5,10 @@
 #include "reader.h"
 #include "state.h"
 #include "writer.h"
+#include <cassert>
+#include <cerrno>
 #include <chrono>
+#include <cstring>
 #include <fcntl.h>
 #include <linux/openat2.h>
 #include <string_view>

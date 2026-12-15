@@ -2,6 +2,8 @@
 #include "constants.h"
 #include "log.h"
 #include "state.h"
+#include <cassert>
+#include <cerrno>
 #include <charconv>
 #include <chrono>
 #include <cstring>
